@@ -30,6 +30,10 @@ test("mobile shift handoff opens cash review and removes the order after collect
   await expect(cash.getByRole("link",{name:"開啟日結核對"})).toHaveAttribute("href","/kitchen/daily?date="+date);
   await expect(cash.getByText(note)).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  const downloadReady=page.waitForEvent("download");
+  await page.getByRole("button",{name:"下載待辦 JSON"}).click();
+  const baseline=await readFile(await (await downloadReady).path());
+  expect(JSON.parse(baseline).comparison.groups.cash.some(row=>row.id===id)).toBe(true);
   await cash.getByRole("link",{name:"餐單 #"+number}).click();
   await expect(page.getByRole("heading",{name:"交班付款核對"})).toBeVisible();
   await page.getByText("登記現金收款",{exact:true}).click();

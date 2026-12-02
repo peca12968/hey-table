@@ -8,6 +8,7 @@ import {downloadJson} from "../../../lib/download-json.mjs";
 import {numberOf} from "../../../lib/menu.mjs";
 import {environmentLabel,methods,paymentStates} from "../../../lib/payments.mjs";
 import {pickupRosterPath,pickupRosterReviews,pickupWindow} from "../../../lib/pickup-slots.mjs";
+import HandoffDifference from "./handoff-difference";
 import "./shift-handoff.css";
 
 const pagePath="/kitchen/shift-handoff";
@@ -96,7 +97,7 @@ export default function ShiftHandoff(){
     if(!valid)return;
     const controller=new AbortController();
     const key=sessionStorage.getItem("he-ri-staff");
-    request("/api"+datePath(date),{
+    request("/api"+datePath(date)+"&compare=1",{
       headers:key?{Authorization:"Bearer "+key}:{},signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)]),
     }).then(snapshot=>{
       if(!controller.signal.aborted)setView({date,revision,snapshot});
@@ -124,6 +125,7 @@ export default function ShiftHandoff(){
     {current?.error&&<p className="error" role="alert">{current.error}</p>}
     {current?.denied&&<a className="primary" href={"/signin-with-chatgpt?return_to="+encodeURIComponent(datePath(date))} target="_top">
       使用 ChatGPT 登入</a>}
+    {valid&&<HandoffDifference key={date} snapshot={snapshot}/>}
     {snapshot&&<>
       <p className="shiftHandoffTime" role="status">台灣擷取時間 {time(snapshot.capturedAt)}</p>
       <div className="shiftHandoffGrid">

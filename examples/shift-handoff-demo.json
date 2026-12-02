@@ -70,6 +70,56 @@
               "recordedAt": 1795664640000
             }
           ]
+        },
+        "comparison": {
+          "limit": 250,
+          "groups": {
+            "unreported": [
+              {
+                "id": 81,
+                "pickupSlot": 1795663800000,
+                "dueAt": 1795664700000
+              }
+            ],
+            "arrived": [
+              {
+                "id": 82,
+                "pickupSlot": 1795663800000,
+                "dueAt": 1795664640000
+              }
+            ],
+            "delays": [
+              {
+                "id": 85,
+                "revision": 1,
+                "readyAt": 1795622400000,
+                "recordedAt": 1795621500000
+              },
+              {
+                "id": 86,
+                "revision": 1,
+                "readyAt": 1795665240000,
+                "recordedAt": 1795664640000
+              }
+            ],
+            "payments": [
+              {
+                "id": 84,
+                "method": "line_pay",
+                "environment": "demo",
+                "attemptId": 1,
+                "state": "pending",
+                "startedAt": 1795621500000,
+                "followUpAt": 1795664700000
+              }
+            ],
+            "cash": [
+              {
+                "id": 83,
+                "createdAt": 1795662000000
+              }
+            ]
+          }
         }
       }
     },
@@ -142,6 +192,56 @@
               "recordedAt": 1795664640000
             }
           ]
+        },
+        "comparison": {
+          "limit": 250,
+          "groups": {
+            "unreported": [
+              {
+                "id": 81,
+                "pickupSlot": 1795663800000,
+                "dueAt": 1795664700000
+              }
+            ],
+            "arrived": [
+              {
+                "id": 82,
+                "pickupSlot": 1795663800000,
+                "dueAt": 1795664640000
+              }
+            ],
+            "delays": [
+              {
+                "id": 85,
+                "revision": 1,
+                "readyAt": 1795622400000,
+                "recordedAt": 1795621500000
+              },
+              {
+                "id": 86,
+                "revision": 1,
+                "readyAt": 1795665240000,
+                "recordedAt": 1795664640000
+              }
+            ],
+            "payments": [
+              {
+                "id": 84,
+                "method": "line_pay",
+                "environment": "demo",
+                "attemptId": 1,
+                "state": "pending",
+                "startedAt": 1795621500000,
+                "followUpAt": 1795665600000
+              }
+            ],
+            "cash": [
+              {
+                "id": 83,
+                "createdAt": 1795662000000
+              }
+            ]
+          }
         }
       }
     },
@@ -174,6 +274,16 @@
           "total": 0,
           "overdue": 0,
           "orders": []
+        },
+        "comparison": {
+          "limit": 250,
+          "groups": {
+            "unreported": [],
+            "arrived": [],
+            "delays": [],
+            "payments": [],
+            "cash": []
+          }
         }
       }
     }

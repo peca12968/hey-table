@@ -930,7 +930,7 @@ test("mobile shift handoff locates a cross-day pickup delay and refreshes the ex
       data:{id,revision:0,operationId:randomUUID(),minutes:12}})).ok()).toBe(true);
     await page.setViewportSize({width:360,height:780});
     await page.addInitScript(()=>sessionStorage.setItem("he-ri-staff","local-test-kitchen"));
-    const capture=page.waitForResponse(response=>response.url().endsWith("/api"+path)&&response.ok());
+    const capture=page.waitForResponse(response=>response.url().endsWith("/api"+path+"&compare=1")&&response.ok());
     await page.goto(path);
     const expected=await (await capture).json();
     const group=page.getByRole("region",{name:/自取延誤待確認/});

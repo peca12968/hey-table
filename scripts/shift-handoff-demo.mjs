@@ -41,13 +41,13 @@ export async function buildShiftHandoffDemo(){
     assert.equal((await delay(85,0,15,started)).revision,1);
     assert.equal((await delay(86,0,10,opening-minute)).revision,1);
     assert.equal((await note(opening,opening-minute,"上班時再次核對付款")).followUpAt,opening);
-    const before=await shiftHandoff(db,date,range,opening);
+    const before=await shiftHandoff(db,date,range,opening,true);
     assert.deepEqual([before.pickup.unreported.total,before.pickup.arrived.total,before.payments.total,before.cash.total],[1,1,1,1]);
     assert.equal(before.payments.followUpsDue,1);
     assert.deepEqual([before.delays.total,before.delays.overdue],[2,1]);
     const next=opening+15*minute;
     assert.equal((await note(next,opening+1000,"仍待付款確認，改為下一個追蹤時間")).followUpAt,next);
-    const rescheduled=await shiftHandoff(db,date,range,opening+1000);
+    const rescheduled=await shiftHandoff(db,date,range,opening+1000,true);
     assert.equal(rescheduled.payments.total,1);
     assert.equal(rescheduled.payments.followUpsDue,0);
 
@@ -63,7 +63,7 @@ export async function buildShiftHandoffDemo(){
     assert.equal((await response.json()).attempt.state,"paid");
     assert.equal((await acknowledgePickupDelay(db,delayToken,1,closing)).revision,1);
     assert.equal((await delay(86,1,null,closing)).readyAt,null);
-    const after=await shiftHandoff(db,date,range,closing);
+    const after=await shiftHandoff(db,date,range,closing,true);
     assert.deepEqual([after.pickup.unreported.total,after.pickup.arrived.total,after.payments.total,after.cash.total],[0,0,0,0]);
     assert.deepEqual(after.delays,{total:0,overdue:0,orders:[]});
     return {format:"hey-table.shift-handoff-demo.v1",scenes:[

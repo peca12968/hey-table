@@ -1116,7 +1116,9 @@ export async function api(request, env) {
     const capturedAt=Date.now(),dates=url.searchParams.getAll("date");
     const date=dates[0]??businessDate(capturedAt),range=businessDayRange(date);
     if(dates.length>1||!range)return fail("請選擇有效的交班日期。");
-    return json(await shiftHandoff(db,date,range,capturedAt));
+    const details=url.searchParams.getAll("compare");
+    if(details.length>1||(details.length===1&&details[0]!=="1"))return fail("請使用有效的交班比較參數。");
+    return json(await shiftHandoff(db,date,range,capturedAt,details.length===1));
   }
   if(path==="/api/kitchen/return-ledger-review-history"&&method==="GET"){
     const dates=url.searchParams.getAll("date"),befores=url.searchParams.getAll("before");

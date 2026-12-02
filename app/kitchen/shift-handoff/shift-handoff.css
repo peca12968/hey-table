@@ -11,3 +11,10 @@
 .shiftHandoffOrders a{margin-top:0}
 .shiftHandoffOrders small{display:block}
 .shiftHandoffOrders .shiftHandoffDue{color:var(--rust);font-weight:700}
+.shiftDifference{margin-block:16px}
+.shiftDifference summary{cursor:pointer;font-weight:700;min-height:40px;display:list-item}
+.shiftDifference input[type=file]{display:block;max-width:100%;min-width:0}
+.shiftDifference .actions label{min-width:0}
+.shiftDifferenceGroup{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+.shiftDifferenceGroup h3,.shiftDifferenceGroup p{margin:0 0 8px}
+.shiftDifferenceLimited{color:var(--muted)}

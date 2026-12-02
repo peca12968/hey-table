@@ -26,6 +26,7 @@ import {buildReceiptNoteDemo} from "../scripts/receipt-note-demo.mjs";
 import {buildTableHandoffDemo} from "../scripts/table-handoff-demo.mjs";
 import {buildPickupRosterFollowUpDemo} from "../scripts/pickup-roster-followup-demo.mjs";
 import {buildCashCloseComparisonDemo} from "../scripts/cash-close-comparison-demo.mjs";
+import {compareShiftHandoff,handoffComparisonLimit,readShiftHandoff} from "../lib/shift-handoff-compare.mjs";
 import {buildShiftHandoffDemo} from "../scripts/shift-handoff-demo.mjs";
 import {compareCashCloses} from "../server/cash-close-compare.mjs";
 import {buildCustomerPaymentRecoveryDemo} from "../scripts/customer-payment-recovery-demo.mjs";
@@ -3279,7 +3280,8 @@ test("shift handoff scopes cash and pickup by Taipei date and keeps the full cou
   note(31,now);
   note(32,now-2*minute);
   assert.equal((await call("shift-handoff",{})).status,403);
-  for(const invalid of ["?date=2026-02-30","?date=","?date="+date+"&date="+date])
+  assert.equal((await call("shift-handoff?compare=1",{})).status,403);
+  for(const invalid of ["?date=2026-02-30","?date=","?date="+date+"&date="+date,"?compare=0","?compare=1&compare=1"])
     assert.equal((await call("shift-handoff"+invalid)).status,400);
   const response=await call("shift-handoff");
   assert.equal(response.headers.get("Cache-Control"),"no-store");
@@ -3294,6 +3296,12 @@ test("shift handoff scopes cash and pickup by Taipei date and keeps the full cou
   assert.deepEqual(snapshot.cash,{total:1,orders:[{id:2,createdAt:midnight}]});
   assert.equal(snapshot.payments.total,11);
   assert.equal(snapshot.payments.followUpsDue,3);
+  assert.equal(snapshot.comparison,undefined);
+  const detailed=await (await call("shift-handoff?compare=1")).json();
+  assert.deepEqual(detailed.payments,snapshot.payments);
+  assert.equal(detailed.comparison.limit,handoffComparisonLimit);
+  assert.ok(detailed.comparison.groups.payments.some(row=>row.id===29));
+  assert.ok(!/private|token|merchant|status_history|reference/.test(JSON.stringify(detailed)));
   assert.deepEqual(snapshot.payments.orders.map(row=>row.id),[32,30,31,20,23,24,25,26,27,28]);
   assert.deepEqual(snapshot.payments.orders.slice(0,5).map(row=>row.followUpAt),
     [now-2*minute,now-minute,now,undefined,now+minute]);
@@ -3313,6 +3321,24 @@ test("shift handoff scopes cash and pickup by Taipei date and keeps the full cou
   const capped=await (await call("shift-handoff")).json();
   assert.equal(capped.payments.followUpsDue,11);
   assert.equal(capped.payments.orders.length,10);
+  attempt.run(29,crypto.randomUUID(),"paid",now);
+  const next=await (await call("shift-handoff?compare=1")).json();
+  next.capturedAt++;
+  const findPayment=(from,to)=>compareShiftHandoff(readShiftHandoff(from),readShiftHandoff(to)).groups.find(row=>row.key==="payments");
+  const compared=findPayment(detailed,next);
+  assert.equal(compared.delta,-1);
+  assert.deepEqual(compared.changes.find(row=>row.id===29),{id:29,kind:"removed"});
+  assert.ok(!findPayment(snapshot,next).changes.some(row=>row.id===29));
+  assert.equal(findPayment(next,{...detailed,capturedAt:next.capturedAt+1}).changes.find(row=>row.id===29).kind,"added");
+  assert.equal(findPayment(next,{...snapshot,capturedAt:next.capturedAt+1}).complete,false);
+
+  for(let id=100;id<100+handoffComparisonLimit;id++)cash(id,midnight+1);
+  const large=await (await call("shift-handoff?compare=1")).json();
+  const coverage=readShiftHandoff(large).groups.cash;
+  assert.equal(large.cash.orders.length,10);
+  assert.equal(coverage.total,handoffComparisonLimit+1);
+  assert.equal(coverage.orders.length,handoffComparisonLimit);
+  assert.equal(coverage.complete,false);
 });
 
 test("shift handoff previews cross-day current pickup delays and counts every due notice",async t=>{
@@ -3364,6 +3390,28 @@ test("shift handoff previews cross-day current pickup delays and counts every du
 test("shift handoff demo recomputes opening and resolved snapshots",async()=>{
   const saved=JSON.parse(readFileSync(new URL("../examples/shift-handoff-demo.json",import.meta.url),"utf8"));
   assert.deepEqual(await buildShiftHandoffDemo(),saved);
+  const [open,rescheduled]=saved.scenes.map(({snapshot})=>snapshot);
+  const compare=(from,to)=>compareShiftHandoff(readShiftHandoff(from),readShiftHandoff(to));
+  const changed=compare(open,rescheduled).groups.find(group=>group.key==="payments");
+  assert.equal(changed.delta,0);
+  assert.equal(changed.changes[0].fields[0].key,"followUpAt");
+  assert.equal(compare(rescheduled,open).kind,"time");
+  assert.equal(compare(open,{...rescheduled,date:"2026-11-27"}).kind,"date");
+  const partial=structuredClone(open);
+  delete partial.comparison;
+  delete partial.delays;
+  partial.payments.total++;
+  const payment=compare(rescheduled,{...partial,capturedAt:rescheduled.capturedAt+1}).groups.find(group=>group.key==="payments");
+  assert.equal(payment.complete,false);
+  const missing=compare(partial,rescheduled).groups.find(group=>group.key==="delays");
+  assert.equal(missing.kind,"missing");
+  const incomplete=structuredClone(open);
+  delete incomplete.comparison;
+  incomplete.payments.total++;
+  incomplete.payments.orders=[];
+  const uncertain=compare(incomplete,rescheduled).groups.find(group=>group.key==="payments");
+  assert.deepEqual(uncertain.changes,[{id:84,kind:"visible_now"}]);
+  assert.throws(()=>readShiftHandoff({...open,comparison:{...open.comparison,groups:{...open.comparison.groups,payments:[]}}}));
 });
 
 test("staff cancellation keeps one reason and recovers the original result without bypassing payment state",async t=>{
