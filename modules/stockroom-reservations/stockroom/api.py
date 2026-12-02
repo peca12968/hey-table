@@ -341,6 +341,32 @@ class ExpiryHistory(BaseModel):
     next: ExpiryHistoryCursor | None
 
 
+class ReclaimTotal(BaseModel):
+    reservations: int
+    reclaimed: int
+
+
+class ReclaimSkuTotal(ReclaimTotal):
+    sku: str
+
+
+class ReclaimCursor(BaseModel):
+    through_ms: int
+    before_reclaimed_at_ms: int
+    before_id: str
+
+
+class ReclaimLedger(BaseModel):
+    captured_at_ms: int
+    since_ms: int
+    until_ms: int | None
+    through_ms: int
+    by_sku: list[ReclaimSkuTotal]
+    undated: ReclaimTotal
+    reservations: list[ReclaimedReservation]
+    next: ReclaimCursor | None
+
+
 class Progress(Reservation):
     shipped: int
     held: int
@@ -951,6 +977,28 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
             raise HTTPException(422, str(error)) from error
         response.headers["Cache-Control"] = "no-store"
         return result
+
+    @app.get("/reclaimed-reservations", response_model=ReclaimLedger)
+    def reclaim_ledger(
+        response: Response,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        sku: Annotated[str | None, Query(min_length=1, max_length=80)] = None,
+        since_ms: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+        until_ms: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+        through_ms: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+        before_reclaimed_at_ms: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+        before_id: Annotated[str | None, Query(min_length=1, max_length=80)] = None,
+    ):
+        if before_reclaimed_at_ms is not None or before_id is not None:
+            if (through_ms is None or before_id is None or before_reclaimed_at_ms is None
+                    or not since_ms <= before_reclaimed_at_ms <= through_ms):
+                raise HTTPException(422, "Supply a complete reclaim ledger cursor")
+        try:
+            report = store.reclaim_ledger(since_ms, until_ms, through_ms, sku, (before_reclaimed_at_ms, before_id), limit)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        response.headers["Cache-Control"] = "no-store"
+        return report
 
     @app.get("/expired-reservations", response_model=ExpiryHistory)
     def expiry_history(

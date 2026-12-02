@@ -246,6 +246,8 @@ class Store:
                             WHERE state='held' AND expires_at_ms IS NOT NULL""")
             conn.execute("""CREATE INDEX IF NOT EXISTS expiry_history_deadlines ON reservations(expires_at_ms, id)
                             WHERE timed_out=1""")
+            conn.execute("""CREATE INDEX IF NOT EXISTS reclaim_history_time ON reservations(reclaimed_at_ms, id)
+                            WHERE timed_out=1 AND reclaimed_at_ms IS NOT NULL""")
             conn.execute("INSERT OR IGNORE INTO products VALUES ('KIT-01', 20, 20)")
 
     @contextmanager
@@ -561,6 +563,41 @@ class Store:
                              "before_id": last["reservation_id"]}
             return {"captured_at_ms": now, "since_ms": since_ms, "through_ms": through,
                     "reservations": items, "next": next_page}
+
+    def reclaim_ledger(self, since, until, through, sku, before, limit):
+        with self.current_inventory() as (conn, now):
+            last = now if until is None else min(now, until - 1)
+            through = last if through is None else through
+            if not since <= through <= last:
+                raise ValueError("Invalid reclaim ledger interval")
+            filters = """WHERE r.timed_out=1 AND r.reclaimed_at_ms BETWEEN ? AND ?
+                         AND (? IS NULL OR r.sku=?)"""
+            params = (since, through, sku, sku)
+            totals = conn.execute(f"""SELECT r.sku, COUNT(*) AS reservations,
+                          SUM(r.quantity-r.shipped-r.reduced) AS reclaimed
+                          FROM reservations r {filters}
+                          GROUP BY r.sku ORDER BY r.sku""", params)
+            by_sku = [dict(row) for row in totals]
+            historical = conn.execute("""SELECT COUNT(*) AS reservations,
+                         COALESCE(SUM(quantity-shipped-reduced), 0) AS reclaimed
+                         FROM reservations
+                         WHERE timed_out=1 AND reclaimed_at_ms IS NULL AND expires_at_ms BETWEEN ? AND ?
+                         AND (? IS NULL OR sku=?)""", params).fetchone()
+            rows = conn.execute(f"""SELECT r.id AS reservation_id, r.sku, b.batch_id, r.expires_at_ms,
+                        r.reclaimed_at_ms, r.quantity, r.shipped, r.reduced AS released_before_expiry,
+                        r.quantity-r.shipped-r.reduced AS reclaimed
+                        FROM reservations r LEFT JOIN reservation_batch_items b ON b.reservation_id=r.id
+                        {filters} AND (? IS NULL OR (r.reclaimed_at_ms, r.id) < (?,?))
+                        ORDER BY r.reclaimed_at_ms DESC, r.id DESC LIMIT ?""",
+                        (*params, before[0], *before, limit + 1)).fetchall()
+            items = [dict(row) for row in rows[:limit]]
+            cursor = None
+            if len(rows) > limit:
+                tail = items[-1]
+                cursor = {"through_ms": through, "before_reclaimed_at_ms": tail["reclaimed_at_ms"],
+                          "before_id": tail["reservation_id"]}
+            return {"captured_at_ms": now, "since_ms": since, "until_ms": until, "through_ms": through,
+                    "by_sku": by_sku, "undated": dict(historical), "reservations": items, "next": cursor}
 
     def apply_receipts(self, records):
         applied = replayed = units = 0

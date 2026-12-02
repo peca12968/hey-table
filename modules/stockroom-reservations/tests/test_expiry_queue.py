@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 
 from fastapi.testclient import TestClient
+import pytest
 
 from stockroom.api import create_app
 from stockroom.store import Store
@@ -157,7 +158,8 @@ def test_history_pages_track_first_reclaim_and_exact_remaining_units(tmp_path):
             assert api.get(HISTORY, params=bad).status_code == 422
 
 
-def test_two_instances_reclaim_once_and_restart_returns_same_event(tmp_path):
+@pytest.mark.parametrize("path", [HISTORY, "/reclaimed-reservations"])
+def test_two_instances_reclaim_once_and_restart_returns_same_event(tmp_path, path):
     database = tmp_path / "shared-history.db"
     now = 100
     start = Barrier(8, timeout=10)
@@ -170,7 +172,7 @@ def test_two_instances_reclaim_once_and_restart_returns_same_event(tmp_path):
 
         def read(index):
             start.wait()
-            return (left if index % 2 else right).get(HISTORY).raise_for_status().json()
+            return (left if index % 2 else right).get(path).raise_for_status().json()
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             pages = list(pool.map(read, range(8)))
@@ -181,4 +183,50 @@ def test_two_instances_reclaim_once_and_restart_returns_same_event(tmp_path):
         assert expected[0]["reclaimed_at_ms"] == expected[0]["expires_at_ms"] == 110_000
         assert right.get("/inventory").json() == [{"sku": "KIT-01", "capacity": 17, "available": 17}]
     with TestClient(create_app(database, clock=lambda: 150)) as restarted:
-        assert restarted.get(HISTORY).raise_for_status().json()["reservations"] == expected
+        assert restarted.get(path).raise_for_status().json()["reservations"] == expected
+
+def test_reclaim_ledger_uses_actual_day_and_keeps_sku_totals_across_pages(tmp_path):
+    midnight = 1_796_140_800  # 2026-12-02 00:00 in Taiwan
+    now = midnight - 11
+    database = tmp_path / "reclaim-ledger.db"
+    path = "/reclaimed-reservations"
+    with TestClient(create_app(database, ttl_seconds=10, clock=lambda: now)) as api:
+        with Store(database).transaction() as conn:
+            conn.execute("INSERT INTO products VALUES ('WRAP-01',5,5)")
+            conn.execute("""INSERT INTO reservations(id,sku,quantity,state,timed_out,expires_at_ms)
+                            VALUES ('legacy','KIT-01',4,'released',1,?)""", (midnight * 1000,))
+        hold(api, "a", 5)
+        hold(api, "z", 2)
+        api.post("/reservations/a/fulfillments", headers={"Idempotency-Key": "box"},
+                 json={"quantity": 2}).raise_for_status()
+        api.post("/reservations/a/releases", headers={"Idempotency-Key": "prior-release"},
+                 json={"quantity": 1}).raise_for_status()
+        bundle = api.post("/reservation-batches", headers={"Idempotency-Key": "wrap"},
+                          json={"items": [{"sku": "WRAP-01", "quantity": 3}]}).raise_for_status().json()
+        wrap = bundle["items"][0]["id"]
+        now = midnight + 1
+        params = {"since_ms": midnight * 1000, "until_ms": (midnight + 86_400) * 1000, "limit": 1}
+        first = api.get(path, params=params).raise_for_status()
+        assert first.headers["Cache-Control"] == "no-store"
+        report = first.json()
+        assert report["by_sku"] == [{"sku": "KIT-01", "reservations": 2, "reclaimed": 4},
+                                    {"sku": "WRAP-01", "reservations": 1, "reclaimed": 3}]
+        assert report["undated"] == {"reservations": 1, "reclaimed": 4}
+        assert report["through_ms"] == (midnight + 1) * 1000
+        hold(api, "next-sweep", 3)
+        now = midnight + 11
+        pages = [report]
+        while pages[-1]["next"]:
+            pages.append(api.get(path, params=params | pages[-1]["next"]).raise_for_status().json())
+        assert len(pages) == 3
+        assert all(page["by_sku"] == report["by_sku"] and page["through_ms"] == report["through_ms"] for page in pages)
+        rows = [page["reservations"][0] for page in pages]
+        assert [row["reservation_id"] for row in rows] == sorted(["a", "z", wrap], reverse=True)
+        assert all(row["expires_at_ms"] < params["since_ms"] <= row["reclaimed_at_ms"] for row in rows)
+        assert api.get(path, params=params | {"sku": "WRAP-01"}).json()["by_sku"] == [report["by_sku"][1]]
+        fresh = api.get(path, params=params | {"limit": 10}).raise_for_status().json()
+        assert fresh["reservations"][0]["reservation_id"] == "next-sweep"
+        assert fresh["by_sku"][0]["reclaimed"] == 7
+        assert api.get(path, params=params | {"until_ms": params["since_ms"]}).status_code == 422
+        assert api.get(path, params=params | {"before_id": "a"}).status_code == 422
+        assert api.get(path, params=params | {"until_ms": (midnight + 1) * 1000}).json()["reservations"] == []

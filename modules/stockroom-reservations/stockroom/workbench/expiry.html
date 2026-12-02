@@ -18,10 +18,12 @@
           <label>查詢範圍<select id="view">
             <option value="queue">即將到期</option>
             <option value="history">已回收紀錄</option>
+            <option value="reclaimed">依實際回收日</option>
           </select></label>
           <label>SKU<input id="sku" type="search" maxlength="80" autocomplete="off" placeholder="全部商品"></label>
           <label id="horizon-field">未來分鐘<input id="horizon" type="number" min="1" max="1440" required value="15"></label>
           <label id="since-field" hidden>起始日（台灣）<input id="since" type="date"></label>
+          <label id="until-field" hidden>結束日含當日（台灣）<input id="until" type="date"></label>
           <label>每頁筆數<input id="limit" type="number" min="1" max="100" required value="25"></label>
           <button id="search">查詢</button>
         </div>
@@ -33,6 +35,11 @@
       <h2 id="result-title">即將到期</h2>
       <p id="scope" class="meta"></p>
       <p id="summary"></p>
+      <section id="reclaim-totals" aria-labelledby="reclaim-totals-title" hidden>
+        <h3 id="reclaim-totals-title">SKU 釋回摘要</h3>
+        <ul id="sku-totals" aria-label="各 SKU 釋回總量"></ul>
+        <p id="undated-reclaims" class="meta" hidden></p>
+      </section>
       <ul id="rows" role="list" class="reservation-status-items" aria-label="本頁保留單"></ul>
       <div class="actions">
         <button id="first" class="outline" type="button" hidden>回到第一頁</button>

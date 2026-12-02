@@ -20,7 +20,10 @@ def _seed():
         conn.execute("""INSERT INTO reservations (id, sku, quantity, state)
                         VALUES ('legacy-open', 'KIT-01', 1, 'held')""")
         conn.execute("UPDATE products SET available=available-1 WHERE sku='KIT-01'")
-    _now = INITIAL_TIME - 300
+        conn.execute("""INSERT INTO reservations (id, sku, quantity, state, timed_out, expires_at_ms)
+                        VALUES ('legacy-dated-out', 'KIT-01', 2, 'released', 1, ?)""",
+                     ((INITIAL_TIME - 360) * 1000,))
+    _now = INITIAL_TIME - 36_000
     store.reserve("early-kit", "KIT-01", 6)
     store.fulfill("early-kit", "early-box", 2)
     store.release_units("early-kit", "early-release", 1)
@@ -69,6 +72,10 @@ def _dispatch(request):
         return 200, store.expiring_reservations(int(query.get("within_seconds", 900)),
             int(query.get("limit", 50)), sku, optional("through_ms"),
             (optional("after_expires_at_ms"), query.get("after_id")))
+    if path == "/reclaimed-reservations":
+        return 200, store.reclaim_ledger(int(query.get("since_ms", 0)), optional("until_ms"),
+            optional("through_ms"), sku, (optional("before_reclaimed_at_ms"), query.get("before_id")),
+            int(query.get("limit", 50)))
     if path == "/expired-reservations":
         return 200, store.expiry_history(int(query.get("since_ms", 0)),
             optional("through_ms"), sku, (optional("before_expires_at_ms"), query.get("before_id")),

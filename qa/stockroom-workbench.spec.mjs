@@ -1174,5 +1174,23 @@ with sqlite3.connect(sys.argv[1]) as db:
   await activity.getByRole("button",{name:"查詢異動"}).click();
   await expect(activity.getByRole("alert")).toHaveText("找不到這張保留單。");
   await expect(renewals).toBeHidden();
+
+  await page.getByLabel("查詢範圍").selectOption("reclaimed");
+  const {expiry} = await (await request.get(origin + "/reservations/" + expired + "/activity")).json();
+  const date = new Intl.DateTimeFormat("sv-SE", { timeZone:"Asia/Taipei",
+    year:"numeric", month:"2-digit", day:"2-digit" }).format(new Date(expiry.reclaimed_at_ms));
+  await page.getByLabel("起始日（台灣）").fill(date);
+  await page.getByLabel("結束日含當日（台灣）").fill(date);
+  await search.click();
+  await expect(page.getByRole("list",{name:"各 SKU 釋回總量"})).toHaveText(sku + " · 釋回 3 件 · 1 筆");
+  await expect(rows).toContainText(expired);
+  const ledger = page.waitForEvent("download");
+  await page.getByRole("button",{name:"下載本頁 JSON"}).click();
+  const capture = await ledger;
+  expect(capture.suggestedFilename()).toBe("reclaim-ledger.json");
+  const savedLedger = JSON.parse(await readFile(await capture.path(),"utf8"));
+  expect(savedLedger.by_sku).toEqual([{sku,reservations:1,reclaimed:3}]);
+  expect(savedLedger.reservations[0].reservation_id).toBe(expired);
+  expect(savedLedger.until_ms - savedLedger.since_ms).toBe(86400000);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });
