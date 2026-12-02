@@ -8,7 +8,7 @@ const time = new Intl.DateTimeFormat('zh-TW', {
 });
 const states = { held: '保留中', released: '已釋回', expired: '已到期', fulfilled: '已全數出貨' };
 let pending = readPending(), preview = null, receipt = null, busy = false, retryable = false;
-let statusOpen = false, snapshot = null;
+let statusOpen = false, snapshot = null, baseline = null;
 
 function validItems(items) {
   return Array.isArray(items) && items.length >= 1 && items.length <= 100 &&
@@ -84,6 +84,9 @@ function render() {
   byId('batch-status-snapshot').hidden = !snapshot;
   byId('download-batch-status').hidden = !snapshot;
   byId('load-batch-status').disabled = byId('refresh-batch-status').disabled = busy;
+  byId('status-comparison').hidden = !snapshot;
+  byId('comparison-file').disabled = byId('clear-comparison').disabled = busy;
+  byId('clear-comparison').hidden = !baseline;
   if (pending) {
     byId('pending-batch').textContent = '訂單批號 ' + pending.batch;
     list('pending-items', pending.items.map(quantities));
@@ -125,30 +128,117 @@ function displayReceipt(result, key) {
 }
 
 function clearResults() {
-  receipt = preview = snapshot = null;
+  receipt = preview = snapshot = baseline = null;
   statusOpen = false;
   message('batch-status-alert');
+  message('comparison-alert');
+  byId('comparison-result').hidden = true;
 }
 
-function statusRows(view, original) {
-  if (view.batch_id !== original.batch_id || view.initial_expires_at_ms !== original.expires_at_ms ||
+function statusProducts(view, original) {
+  if (view?.batch_id !== original.batch_id || view.initial_expires_at_ms !== original.expires_at_ms ||
       !sameItems(view.items, original.items)) throw new Error('Unexpected reservation snapshot');
   const ids = new Map(original.items.map(row => [row.sku, row.id]));
   const products = new Map(view.products.map(row => [row.sku, row]));
+  if (products.size !== view.items.length || products.size !== view.products.length ||
+      view.items.some(row => !products.has(row.sku) || row.id !== ids.get(row.sku) || !Object.hasOwn(states, row.state)))
+    throw new Error('Unexpected reservation item snapshot');
+  return products;
+}
+
+function statusItem(label, lines) {
+  const item = document.createElement('li'), title = document.createElement('strong');
+  title.textContent = label;
+  item.append(title, ...lines.map(textContent => Object.assign(document.createElement('span'), { textContent })));
+  return item;
+}
+
+function deadline(ms) {
+  return ms === null ? '未設期限' : time.format(ms);
+}
+
+function statusRows(view, original) {
+  const products = statusProducts(view, original);
   return view.items.map(row => {
     const product = products.get(row.sku);
-    if (!product || row.id !== ids.get(row.sku) || !Object.hasOwn(states, row.state))
-      throw new Error('Unexpected reservation item snapshot');
-    const item = document.createElement('li'), title = document.createElement('strong');
-    title.textContent = row.sku + ' · ' + states[row.state];
     const lines = [
       `保留 ${row.held} 件 · 已出貨 ${row.shipped} 件 · 已釋回 ${row.returned} 件`,
-      row.expires_at_ms === null ? '未設期限' : '最新期限（台灣）' + time.format(row.expires_at_ms),
+      row.expires_at_ms === null ? '未設期限' : '最新期限（台灣）' + deadline(row.expires_at_ms),
       `SKU 庫存可用 ${product.available} 件 · 實體 ${product.capacity} 件`,
     ];
-    item.append(title, ...lines.map(textContent => Object.assign(document.createElement('span'), { textContent })));
-    return item;
+    return statusItem(row.sku + ' · ' + states[row.state], lines);
   });
+}
+
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const timestamp = value => count(value) && value <= 8_640_000_000_000_000;
+const optionalTime = value => value === null || timestamp(value);
+const signed = n => n > 0 ? '+' + n : String(n);
+const progressLabels = { held: '保留', shipped: '已出貨', returned: '已釋回' };
+
+function comparisonProducts(view) {
+  const products = statusProducts(view, receipt);
+  if (!timestamp(view.captured_at_ms) || !optionalTime(view.cancelled_at_ms) ||
+      view.items.some(row => !optionalTime(row.expires_at_ms) ||
+        ![row.held, row.shipped, row.returned].every(count) ||
+        row.held + row.shipped + row.returned !== row.quantity) ||
+      [...products.values()].some(row => !count(row.available) || !count(row.capacity) || row.available > row.capacity))
+    throw new Error('Invalid snapshot quantities or times');
+  return products;
+}
+
+function compareSnapshots(earlier, later) {
+  const before = comparisonProducts(earlier), after = comparisonProducts(later);
+  if (earlier.captured_at_ms > later.captured_at_ms)
+    throw new RangeError('匯入快照比目前快照新，請先重新擷取現況。');
+
+  const fields = Object.keys(progressLabels), delta = { held: 0, shipped: 0, returned: 0 };
+  const originals = new Map(earlier.items.map(item => [item.sku, item]));
+  const rows = [];
+  for (const item of later.items) {
+    const previous = originals.get(item.sku);
+    const lines = fields.filter(field => item[field] !== previous[field]).map(field => {
+      const change = item[field] - previous[field];
+      delta[field] += change;
+      return `${progressLabels[field]} ${previous[field]} → ${item[field]} 件（${signed(change)}）`;
+    });
+    if (item.state !== previous.state) lines.push(states[previous.state] + ' → ' + states[item.state]);
+    if (item.expires_at_ms !== previous.expires_at_ms)
+      lines.push('期限（台灣）' + deadline(previous.expires_at_ms) + ' → ' + deadline(item.expires_at_ms));
+    for (const [field, label] of [['available', 'SKU 全庫可用'], ['capacity', 'SKU 全庫實體']]) {
+      const was = before.get(item.sku)[field], now = after.get(item.sku)[field];
+      if (was !== now) lines.push(`${label} ${was} → ${now} 件（${signed(now - was)}）`);
+    }
+    if (lines.length) rows.push(statusItem(item.sku, lines));
+  }
+  const cancellation = earlier.cancelled_at_ms !== later.cancelled_at_ms;
+  if (earlier.captured_at_ms === later.captured_at_ms && (rows.length || cancellation))
+    throw new RangeError('兩份快照的擷取毫秒相同但內容不同，請重新擷取再比對。');
+  const summary = rows.length || cancellation
+    ? fields.map(field => progressLabels[field] + ' ' + signed(delta[field]) + ' 件').join(' · ')
+    : '同批次在兩份快照間沒有變動。';
+  return { rows, summary: summary + (cancellation ? ' · 整批取消紀錄有變動' : '') };
+}
+
+function displayComparison(earlier, { rows, summary }) {
+  const precise = ms => time.format(ms) + '.' + String(ms % 1000).padStart(3, '0');
+  byId('comparison-times').textContent = '擷取時間（台灣） ' + precise(earlier.captured_at_ms) +
+    ' → ' + precise(snapshot.captured_at_ms);
+  byId('comparison-summary').textContent = summary;
+  const items = byId('comparison-items');
+  items.replaceChildren(...rows);
+  items.hidden = !rows.length;
+  byId('comparison-result').hidden = false;
+  message('comparison-alert');
+}
+
+function refreshComparison() {
+  if (!baseline) return;
+  try { displayComparison(baseline, compareSnapshots(baseline, snapshot)); }
+  catch (error) {
+    byId('comparison-result').hidden = true;
+    message('comparison-alert', error instanceof RangeError ? error.message : '目前快照暫時無法比對。');
+  }
 }
 
 async function loadBatchStatus(original) {
@@ -167,6 +257,7 @@ async function loadBatchStatus(original) {
     byId('batch-summary').textContent = `保留 ${total('held')} 件 · 已出貨 ${total('shipped')} 件 · 已釋回 ${total('returned')} 件` + cancelled;
     byId('batch-status-items').replaceChildren(...rows);
     snapshot = view;
+    refreshComparison();
   } catch {
     if (receipt !== original) return;
     message('batch-status-alert', snapshot ? '暫時無法重新擷取，目前顯示上次取得的現況。' : '暫時無法讀取批次現況，請再試一次。');
@@ -291,6 +382,32 @@ function downloadJson(data, suffix) {
 }
 byId('download').addEventListener('click', () => { if (receipt) downloadJson(receipt, 'reservation'); });
 byId('download-batch-status').addEventListener('click', () => { if (snapshot) downloadJson(snapshot, 'status'); });
+byId('comparison-file').addEventListener('change', event => {
+  const file = event.currentTarget.files[0];
+  const original = receipt;
+  event.currentTarget.value = '';
+  if (!snapshot || !file) return;
+  void run(async () => {
+    try {
+      if (file.size > 256 * 1024) throw new RangeError('現況 JSON 必須小於或等於 256 KB。');
+      const candidate = JSON.parse(await file.text());
+      if (receipt !== original) return;
+      const result = compareSnapshots(candidate, snapshot);
+      baseline = candidate;
+      displayComparison(candidate, result);
+    } catch (error) {
+      if (receipt !== original) return;
+      const fallback = '無法匯入，請選擇同批次且欄位完整的現況 JSON。';
+      message('comparison-alert', error instanceof RangeError ? error.message : fallback);
+    }
+  });
+});
+byId('clear-comparison').addEventListener('click', () => {
+  baseline = null;
+  byId('comparison-result').hidden = true;
+  message('comparison-alert');
+  render();
+});
 const refreshStatus = () => { if (receipt) void run(() => loadBatchStatus(receipt)); };
 byId('load-batch-status').addEventListener('click', refreshStatus);
 byId('refresh-batch-status').addEventListener('click', refreshStatus);

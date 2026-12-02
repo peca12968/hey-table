@@ -118,6 +118,8 @@ SQLite 會核對每個 SKU 的原入帳後版次，並嘗試恢復原批次調�
 
 ### 重新開啟批次，確認各品項的保留狀態
 
+交班時，先用「下載現況 JSON」保存這次擷取結果。下一班開啟同批次的現況，在「比對交班快照」匯入該檔案，便可看到保留、已出貨和已釋回的增減，以及變動品項的期限、狀態與全庫件數。工作台會核對批號、原始品項及保留編號，並標示無法判定先後的同毫秒快照。檔案在分頁內讀取，重新擷取後會沿用成功匯入的基準，切換批次或重開頁面需重新選檔。
+
 在 `/workbench/reservation-batch` 開啟保留收據後，點「查閱批次現況」即可核對各品項的最新期限、保留量、已出貨量、已釋回量與 SKU 庫存。「重新擷取現況」會向服務要求新的快照。若擷取失敗，頁面會提示並保留上次成功的結果和時間。原收據和現況可以分別下載為 JSON。也可以用 `/workbench/reservation-batch?batch=order-24&view=status` 同時開啟收據與現況。[批次保留現況試玩（私人預覽）](https://peca-github-demo.peca12968.chatgpt.site/?demo=reservationStatus#demos)
 
 用 `GET /reservation-batches/order-24/status` 查詢。服務取得 SQLite 寫入鎖後，以 `captured_at_ms` 結算到期，並在同一筆交易讀取各單品及對應 SKU 的實體與可用庫存。各品項依 SKU 排序，包含最新期限與已出貨、尚在保留及已釋回件數。`initial_expires_at_ms` 是首次保留時的共同期限。`cancelled_at_ms` 只有在整批取消成功後才有值。查無批號回傳 404，成功的快照禁止快取。

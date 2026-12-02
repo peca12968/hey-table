@@ -73,6 +73,20 @@
         <button type="button" id="download-batch-status" class="outline" hidden>下載現況 JSON</button>
       </div>
     </section>
+    <section class="panel" id="status-comparison" aria-labelledby="comparison-heading" hidden>
+      <h2 id="comparison-heading">比對交班快照</h2>
+      <label>匯入上一班的現況 JSON
+        <input id="comparison-file" type="file" accept=".json,application/json" aria-describedby="comparison-hint">
+      </label>
+      <p class="meta" id="comparison-hint">使用同批次下載的現況 JSON。檔案只在這個分頁內讀取。</p>
+      <p id="comparison-alert" role="alert" hidden></p>
+      <div id="comparison-result" hidden>
+        <p class="meta" id="comparison-times"></p>
+        <p id="comparison-summary" role="status"></p>
+        <ul id="comparison-items" role="list" class="reservation-status-items" aria-label="品項差異" hidden></ul>
+      </div>
+      <button id="clear-comparison" type="button" class="outline" hidden>清除比對基準</button>
+    </section>
   </main>
 </body>
 </html>
