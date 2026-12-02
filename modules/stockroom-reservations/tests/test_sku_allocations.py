@@ -46,6 +46,9 @@ def test_report_pages_live_allocations_by_id_across_legacy_and_renewed_holds(tmp
         first = api.get(URL, params={"limit": 1}).raise_for_status()
         assert first.headers["Cache-Control"] == "no-store"
         first = first.json()
+        query_form = api.get("/inventory-allocations", params={"sku": "KIT-01", "limit": 1}).raise_for_status()
+        assert query_form.headers["Cache-Control"] == "no-store"
+        assert query_form.json() == first
         assert first["captured_at_ms"] == 110_000
         assert first["product"] == {"sku": "KIT-01", "capacity": 19, "available": 11}
         assert first["summary"] == {"reservation_count": 3, "held": 8, "without_deadline_count": 1,
@@ -67,6 +70,7 @@ def test_report_pages_live_allocations_by_id_across_legacy_and_renewed_holds(tmp
         empty = api.get("/inventory/EMPTY/allocations").raise_for_status().json()
         assert empty["reservations"] == [] and empty["summary"]["held"] == 0
         assert api.get("/inventory/MISSING/allocations").status_code == 404
+        assert api.get("/inventory-allocations", params={"sku": "MISSING"}).status_code == 404
         for params in ({"limit": 0}, {"limit": 101}, {"after_id": ""}):
             assert api.get(URL, params=params).status_code == 422
 

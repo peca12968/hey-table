@@ -140,7 +140,11 @@ SQLite 會核對每個 SKU 的原入帳後版次，並嘗試恢復原批次調�
 
 ### 依 SKU 核對目前保留來源
 
+開啟 `/workbench/sku-allocations?sku=KIT-01`，可以查閱全 SKU 庫存、最早到期時間、無期限舊單和本頁保留明細。每一頁都會重新擷取，URL 保留 SKU、每頁筆數和續頁游標。可下載該次回應的原始 JSON，或從有批號的保留打開批次現況。批次工作台也提供各品項的保留來源入口。
+
 `GET /inventory/KIT-01/allocations?limit=50` 會先回收到期保留，再從同一筆 SQLite 交易讀取 SKU 的實體庫存、可用件數與保留明細。匯總包含整個 SKU 的單數、尚在保留的件數、無期限的單數和件數，以及最早到期時間。各列列出原件數、已出貨、已減量、尚在保留、批號及期限。期限為 `null` 代表舊單無期限。查無 SKU 回傳 404。
+
+SKU 含斜線等路徑字元時，使用 `GET /inventory-allocations?sku=...` 傳入相同查詢，回應格式與交易範圍一致。
 
 每頁最多 100 筆，按不會被續期改動的保留編號排序。將 `next_after_id` 帶入 `after_id` 可取得下一頁。各頁都會按當時庫存重新擷取，匯總始終涵蓋該 SKU 的完整有效保留。執行 `python sku_allocation_demo.py` 可重建同一 SKU 的續頁、到期與出貨快照。[並行、升級與續頁測試](tests/test_sku_allocations.py) · [保留來源試玩（私人預覽）](https://peca-github-demo.peca12968.chatgpt.site/?demo=skuAllocations#demos)
 

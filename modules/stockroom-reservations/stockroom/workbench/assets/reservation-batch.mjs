@@ -166,7 +166,12 @@ function statusRows(view, original) {
       row.expires_at_ms === null ? '未設期限' : '最新期限（台灣）' + deadline(row.expires_at_ms),
       `SKU 庫存可用 ${product.available} 件 · 實體 ${product.capacity} 件`,
     ];
-    return statusItem(row.sku + ' · ' + states[row.state], lines);
+    const item = statusItem(row.sku + ' · ' + states[row.state], lines);
+    const link = document.createElement('a');
+    link.href = '/workbench/sku-allocations?' + new URLSearchParams({ sku: row.sku });
+    link.textContent = '查看 ' + row.sku + ' 的保留來源';
+    item.append(link);
+    return item;
   });
 }
 

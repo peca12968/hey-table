@@ -979,3 +979,87 @@ with sqlite3.connect(sys.argv[1]) as db:
     await request.delete(batch);
   }
 });
+
+test("mobile SKU allocation workbench follows a batch and reconciles current stock across pages",async({page,request})=>{
+  const sku="PICK/茶 #1",key="alloc-shift",legacy="zz-alloc-legacy";
+  const database=join(directory,"stockroom.sqlite");
+  const setDeadline=(id,offset)=>execFileSync(python,["-c",`import sqlite3, sys, time
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE reservations SET expires_at_ms=? WHERE id=?", (int(time.time()*1000) + int(sys.argv[3]), sys.argv[2]))
+`,database,id,String(offset)],{windowsHide:true});
+  execFileSync(python,["-c",`import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executemany("INSERT INTO products VALUES (?,?,?)", [(sys.argv[2],15,13),("ALLOC-EMPTY",7,7)])
+    db.execute("INSERT INTO reservations(id,sku,quantity,state) VALUES (?,?,2,'held')", (sys.argv[3],sys.argv[2]))
+`,database,sku,legacy],{windowsHide:true});
+  const created=await request.post(origin+"/reservation-batches",{
+    headers:{"Idempotency-Key":key},data:{items:[{sku,quantity:4}]},
+  });
+  expect(created.status()).toBe(201);
+  const [member]=(await created.json()).items;
+  setDeadline(member.id,180000);
+  const base=origin+"/workbench/sku-allocations";
+  const scope=new URLSearchParams({sku,limit:"1"});
+  const first=base+"?"+scope;
+  const endpoint=origin+"/inventory-allocations?"+scope;
+  const region=page.getByRole("region",{name:"目前保留來源"});
+  const alert=page.getByRole("alert");
+  try{
+    await page.setViewportSize({width:360,height:780});
+    await page.goto(origin+"/workbench/reservation-batch");
+    await page.getByRole("link",{name:"依 SKU 查保留來源"}).click();
+    await page.getByRole("searchbox",{name:"SKU"}).fill(sku);
+    await page.getByRole("spinbutton",{name:"每頁筆數"}).fill("1");
+    const capture=page.waitForResponse(endpoint);
+    await page.getByRole("button",{name:"查詢保留來源"}).click();
+    const raw=await (await capture).text();
+    await expect(page).toHaveURL(first);
+    await expect(region).toContainText("實體 15 件 · 可用 9 件 · 保留 6 件");
+    await expect(region).toContainText("全 SKU 共 2 筆 · 無期限 1 筆、2 件");
+    await expect(region.getByRole("listitem")).toHaveCount(1);
+    await expect(region.getByRole("listitem")).toContainText(member.id);
+    await expect(region).toContainText("最早到期（台灣）");
+    const saved=page.waitForEvent("download");
+    await region.getByRole("button",{name:"下載本頁 JSON"}).click();
+    const download=await saved;
+    expect(await readFile(await download.path(),"utf8")).toBe(raw);
+    await region.getByRole("link",{name:"開啟批次 "+key}).click();
+    await expect(page).toHaveURL(origin+"/workbench/reservation-batch?batch="+key+"&view=status");
+    const batch=page.getByRole("region",{name:"批次現況"});
+    await expect(batch).toContainText("保留 4 件");
+    await expect(batch.getByRole("link",{name:"查看 "+sku+" 的保留來源"})).toHaveAttribute("href",
+      "/workbench/sku-allocations?"+new URLSearchParams({sku}));
+    await page.goBack();
+    await expect(region).toContainText("全 SKU 共 2 筆");
+    setDeadline(member.id,-1000);
+    await region.getByRole("link",{name:"下一頁"}).click();
+    await expect(page).toHaveURL(first+"&after_id="+member.id);
+    await expect(region).toContainText("實體 15 件 · 可用 13 件 · 保留 2 件");
+    await expect(region).toContainText("全 SKU 共 1 筆");
+    await expect(region.getByRole("listitem")).toContainText(legacy);
+    await expect(region.getByRole("listitem")).toContainText("未設期限");
+    await expect(region.getByRole("link",{name:"下一頁"})).toBeHidden();
+    await expect(region.getByRole("link",{name:"回到第一頁"})).toHaveAttribute("href","?"+scope);
+    const stale=endpoint+"&after_id="+member.id;
+    await page.route(stale,route=>route.fulfill({status:503}),{times:1});
+    await page.getByRole("button",{name:"重新擷取本頁"}).click();
+    await expect(alert).toContainText("仍顯示上次取得的本頁結果");
+    await expect(region).toContainText(legacy);
+    await page.goto(first+"&after_id="+legacy);
+    await expect(region).toContainText("目前游標後沒有保留單");
+    await expect(region).toContainText("全 SKU 共 1 筆");
+    await region.getByRole("link",{name:"回到第一頁"}).click();
+    await expect(page).toHaveURL(first);
+    await expect(region.getByRole("listitem")).toContainText(legacy);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+    await page.goto(base+"?sku=ALLOC-EMPTY");
+    await expect(region).toContainText("目前沒有保留單。");
+    await expect(region).toContainText("實體 7 件 · 可用 7 件 · 保留 0 件");
+    await page.goto(base+"?sku=ALLOC-UNKNOWN");
+    await expect(alert).toHaveText("找不到這個 SKU。");
+    await expect(region).toBeHidden();
+  }finally{
+    await page.unrouteAll({behavior:"wait"});
+    await request.delete(origin+"/reservation-batches/"+key);
+  }
+});

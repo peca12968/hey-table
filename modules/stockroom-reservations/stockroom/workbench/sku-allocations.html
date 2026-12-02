@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SKU 保留來源｜Stockroom</title>
+  <link rel="stylesheet" href="/workbench/assets/workbench.css">
+  <script type="module" src="/workbench/assets/sku-allocations.mjs"></script>
+</head>
+<body>
+  <header><div class="shell"><span>Stockroom</span><h1>SKU 保留來源</h1></div></header>
+  <main class="shell">
+    <section class="panel" aria-labelledby="query-heading">
+      <h2 id="query-heading">查詢條件</h2>
+      <p class="meta"><a href="/workbench/reservation-batch">查詢批次收據</a></p>
+      <form action="/workbench/sku-allocations" method="get">
+        <div class="actions">
+          <label>SKU<input id="sku" name="sku" type="search" required autocomplete="off"></label>
+          <label>每頁筆數<input id="limit" name="limit" type="number" min="1" max="100" required value="25"></label>
+          <button>查詢保留來源</button>
+        </div>
+      </form>
+    </section>
+    <p id="status" role="status" hidden></p>
+    <p id="error" role="alert" hidden></p>
+    <section class="panel" id="results" aria-labelledby="results-heading" hidden>
+      <h2 id="results-heading">目前保留來源</h2>
+      <p id="scope" class="meta"></p>
+      <p id="stock"></p>
+      <p id="holds"></p>
+      <p id="deadline" class="meta"></p>
+      <p id="page-copy"></p>
+      <ul id="items" role="list" class="reservation-status-items" aria-label="本頁保留單"></ul>
+      <div class="actions">
+        <a id="first-page" class="outline" hidden>回到第一頁</a>
+        <a id="next-page" class="outline" hidden>下一頁</a>
+        <button id="download" type="button" class="outline">下載本頁 JSON</button>
+      </div>
+    </section>
+    <div class="actions">
+      <button id="refresh" type="button" class="outline" hidden>重新擷取本頁</button>
+    </div>
+  </main>
+</body>
+</html>

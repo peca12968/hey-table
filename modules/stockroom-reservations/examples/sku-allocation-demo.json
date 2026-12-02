@@ -16,8 +16,8 @@
     },
     "reservations": [
       {
-        "reservation_id": "a-dispatch",
-        "batch_id": null,
+        "reservation_id": "a0000000000000000000000000000001",
+        "batch_id": "sku-delivery",
         "expires_at_ms": 125000,
         "quantity": 4,
         "shipped": 1,
@@ -25,7 +25,7 @@
         "held": 3
       }
     ],
-    "next_after_id": "a-dispatch"
+    "next_after_id": "a0000000000000000000000000000001"
   },
   "continuation": {
     "captured_at_ms": 110000,
@@ -79,8 +79,8 @@
     },
     "reservations": [
       {
-        "reservation_id": "a-dispatch",
-        "batch_id": null,
+        "reservation_id": "a0000000000000000000000000000001",
+        "batch_id": "sku-delivery",
         "expires_at_ms": 125000,
         "quantity": 4,
         "shipped": 1,
@@ -125,5 +125,16 @@
       }
     ],
     "next_after_id": null
+  },
+  "batch_receipt": {
+    "batch_id": "sku-delivery",
+    "expires_at_ms": 125000,
+    "items": [
+      {
+        "quantity": 4,
+        "sku": "KIT-01",
+        "id": "a0000000000000000000000000000001"
+      }
+    ]
   }
 }

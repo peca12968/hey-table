@@ -775,6 +775,7 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
             "quarantine-queue.mjs": "text/javascript",
             "replacement.mjs": "text/javascript",
             "reservation-batch.mjs": "text/javascript",
+            "sku-allocations.mjs": "text/javascript",
             "returns.mjs": "text/javascript",
             "return-history.mjs": "text/javascript",
             "stock-count.mjs": "text/javascript",
@@ -791,7 +792,7 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
 
     @app.get("/workbench/{tool_name}", include_in_schema=False)
     def workbench_page(tool_name: str):
-        if tool_name not in ("dispatch", "quarantine", "quarantine-queue", "replacement", "reservation-batch",
+        if tool_name not in ("dispatch", "quarantine", "quarantine-queue", "replacement", "reservation-batch", "sku-allocations",
                              "returns", "return-history", "stock-count", "stock-count-history", "stock-count-reversal"):
             raise HTTPException(status_code=404)
         return FileResponse(workbench / (tool_name + ".html"), media_type="text/html", headers={
@@ -827,6 +828,7 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
         response.headers["Cache-Control"] = "no-store"
         return store.inventory_snapshot()
 
+    @app.get("/inventory-allocations", response_model=SKUAllocations)
     @app.get("/inventory/{sku}/allocations", response_model=SKUAllocations)
     def sku_allocations(
         sku: str,

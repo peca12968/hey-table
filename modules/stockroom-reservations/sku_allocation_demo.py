@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 
@@ -19,25 +21,25 @@ def capture(path):
         def hold(key, quantity):
             post("/reservations", key, {"sku": "KIT-01", "quantity": quantity})
 
-        def ship(key, quantity):
-            post("/reservations/a-dispatch/fulfillments", key, {"quantity": quantity})
-
         hold("c-legacy", 3)
         with Store(path).transaction() as conn:
             conn.execute("UPDATE reservations SET expires_at_ms=NULL WHERE id='c-legacy'")
         hold("b-expiring", 3)
         now = 105
-        hold("a-dispatch", 4)
+        with patch("stockroom.store.uuid4", return_value=UUID("a0000000-0000-0000-0000-000000000001")):
+            receipt = post("/reservation-batches", "sku-delivery",
+                           {"items": [{"sku": "KIT-01", "quantity": 4}]}).json()
+        shipment = f"/reservations/{receipt['items'][0]['id']}/fulfillments"
         now = 110
-        ship("first-box", 1)
+        post(shipment, "first-box", {"quantity": 1})
         first = api.get(endpoint, params={"limit": 1}).raise_for_status().json()
         rest = api.get(endpoint, params={"after_id": first["next_after_id"]}).raise_for_status().json()
         now = 120
         expired = api.get(endpoint).raise_for_status().json()
-        ship("last-box", 3)
+        post(shipment, "last-box", {"quantity": 3})
         dispatched = api.get(endpoint).raise_for_status().json()
         return {"format": "stockroom.sku-allocations-demo.v1", "before": first, "continuation": rest,
-                "after_expiry": expired, "after_dispatch": dispatched}
+                "after_expiry": expired, "after_dispatch": dispatched, "batch_receipt": receipt}
 
 
 if __name__ == "__main__":
