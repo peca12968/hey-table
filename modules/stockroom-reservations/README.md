@@ -118,6 +118,8 @@ SQLite 會核對每個 SKU 的原入帳後版次，並嘗試恢復原批次調�
 
 ### 重新開啟批次，確認各品項的保留狀態
 
+在 `/workbench/reservation-batch` 開啟保留收據後，點「查閱批次現況」即可核對各品項的最新期限、保留量、已出貨量、已釋回量與 SKU 庫存。「重新擷取現況」會向服務要求新的快照。若擷取失敗，頁面會提示並保留上次成功的結果和時間。原收據和現況可以分別下載為 JSON。也可以用 `/workbench/reservation-batch?batch=order-24&view=status` 同時開啟收據與現況。[批次保留現況試玩（私人預覽）](https://peca-github-demo.peca12968.chatgpt.site/?demo=reservationStatus#demos)
+
 用 `GET /reservation-batches/order-24/status` 查詢。服務取得 SQLite 寫入鎖後，以 `captured_at_ms` 結算到期，並在同一筆交易讀取各單品及對應 SKU 的實體與可用庫存。各品項依 SKU 排序，包含最新期限與已出貨、尚在保留及已釋回件數。`initial_expires_at_ms` 是首次保留時的共同期限。`cancelled_at_ms` 只有在整批取消成功後才有值。查無批號回傳 404，成功的快照禁止快取。
 
 執行 `python batch_status_demo.py` 可使用暫存資料庫產生四個實際 HTTP 快照。套件先寄出一件，包材續期十秒。到原期限時，套件尚未寄出的三件釋回，包材仍保留兩件。整批取消後，包材也放回庫存。並行測試另讓兩台服務在查詢中途競爭寫入鎖，核對取消前後的保留與可用量。[快照範例](examples/reservation-batch-status-demo.json) · [API 測試](tests/test_reservation_batches.py)

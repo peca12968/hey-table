@@ -6,7 +6,9 @@ const validBatch = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/
 const time = new Intl.DateTimeFormat('zh-TW', {
   timeZone: 'Asia/Taipei', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
 });
+const states = { held: '保留中', released: '已釋回', expired: '已到期', fulfilled: '已全數出貨' };
 let pending = readPending(), preview = null, receipt = null, busy = false, retryable = false;
+let statusOpen = false, snapshot = null;
 
 function validItems(items) {
   return Array.isArray(items) && items.length >= 1 && items.length <= 100 &&
@@ -78,6 +80,10 @@ function render() {
   byId('recover').disabled = byId('retry').disabled = busy;
   byId('retry').hidden = !retryable;
   byId('receipt').hidden = !receipt;
+  byId('batch-status').hidden = !receipt || !statusOpen;
+  byId('batch-status-snapshot').hidden = !snapshot;
+  byId('download-batch-status').hidden = !snapshot;
+  byId('load-batch-status').disabled = byId('refresh-batch-status').disabled = busy;
   if (pending) {
     byId('pending-batch').textContent = '訂單批號 ' + pending.batch;
     list('pending-items', pending.items.map(quantities));
@@ -91,9 +97,9 @@ function render() {
   }
 }
 
-function selectBatch(value) {
+function selectBatch(value, view) {
   batch.value = value;
-  history.replaceState(null, '', location.pathname + '?' + new URLSearchParams({ batch: value }));
+  history.replaceState(null, '', location.pathname + '?' + new URLSearchParams({ batch: value, ...(view && { view }) }));
 }
 
 async function capture(items) {
@@ -116,6 +122,55 @@ function displayReceipt(result, key) {
   byId('receipt-deadline').textContent = '初始保留期限（台灣）' + time.format(result.expires_at_ms);
   list('receipt-items', result.items.map(row => row.sku + ' · 已保留 ' + row.quantity + ' 件 · 保留單號 ' + row.id));
   receipt = result;
+}
+
+function clearResults() {
+  receipt = preview = snapshot = null;
+  statusOpen = false;
+  message('batch-status-alert');
+}
+
+function statusRows(view, original) {
+  if (view.batch_id !== original.batch_id || view.initial_expires_at_ms !== original.expires_at_ms ||
+      !sameItems(view.items, original.items)) throw new Error('Unexpected reservation snapshot');
+  const ids = new Map(original.items.map(row => [row.sku, row.id]));
+  const products = new Map(view.products.map(row => [row.sku, row]));
+  return view.items.map(row => {
+    const product = products.get(row.sku);
+    if (!product || row.id !== ids.get(row.sku) || !Object.hasOwn(states, row.state))
+      throw new Error('Unexpected reservation item snapshot');
+    const item = document.createElement('li'), title = document.createElement('strong');
+    title.textContent = row.sku + ' · ' + states[row.state];
+    const lines = [
+      `保留 ${row.held} 件 · 已出貨 ${row.shipped} 件 · 已釋回 ${row.returned} 件`,
+      row.expires_at_ms === null ? '未設期限' : '最新期限（台灣）' + time.format(row.expires_at_ms),
+      `SKU 庫存可用 ${product.available} 件 · 實體 ${product.capacity} 件`,
+    ];
+    item.append(title, ...lines.map(textContent => Object.assign(document.createElement('span'), { textContent })));
+    return item;
+  });
+}
+
+async function loadBatchStatus(original) {
+  statusOpen = true;
+  selectBatch(original.batch_id, 'status');
+  message('batch-status-alert');
+  render();
+  try {
+    const view = await request(endpoint + '/' + encodeURIComponent(original.batch_id) + '/status');
+    if (receipt !== original) return;
+    const rows = statusRows(view, original);
+    const captured = time.format(view.captured_at_ms);
+    const total = field => view.items.reduce((sum, row) => sum + row[field], 0);
+    const cancelled = view.cancelled_at_ms === null ? '' : ' · 整批取消於 ' + time.format(view.cancelled_at_ms);
+    byId('batch-captured').textContent = '擷取時間（台灣）' + captured;
+    byId('batch-summary').textContent = `保留 ${total('held')} 件 · 已出貨 ${total('shipped')} 件 · 已釋回 ${total('returned')} 件` + cancelled;
+    byId('batch-status-items').replaceChildren(...rows);
+    snapshot = view;
+  } catch {
+    if (receipt !== original) return;
+    message('batch-status-alert', snapshot ? '暫時無法重新擷取，目前顯示上次取得的現況。' : '暫時無法讀取批次現況，請再試一次。');
+  }
 }
 
 async function run(action) {
@@ -171,20 +226,23 @@ async function send() {
   }
 }
 
-async function lookup() {
+async function lookup(openStatus = false) {
   const key = batch.value;
   if (!validBatch(key)) { batch.reportValidity(); return; }
   await run(async () => {
     selectBatch(key);
-    receipt = preview = null;
+    clearResults();
     const existing = await findReceipt(key);
-    if (existing) displayReceipt(existing, key);
+    if (existing) {
+      displayReceipt(existing, key);
+      if (openStatus) await loadBatchStatus(existing);
+    }
     else message('error', '找不到這個批號的保留收據。');
   });
 }
 
 form.addEventListener('input', () => {
-  receipt = preview = null;
+  clearResults();
   message('status');
   message('error');
   render();
@@ -198,11 +256,11 @@ form.addEventListener('submit', event => {
     return;
   }
   void run(async () => {
-    receipt = preview = null;
+    clearResults();
     await capture(items);
   });
 });
-byId('lookup').addEventListener('click', lookup);
+byId('lookup').addEventListener('click', () => lookup());
 byId('reserve').addEventListener('click', () => {
   const items = parseItems(itemsField.value), key = batch.value;
   if (busy || pending || !preview?.can_reserve || !validBatch(key) || !sameItems(preview.items, items)) return;
@@ -223,17 +281,21 @@ byId('recover').addEventListener('click', () => {
   });
 });
 byId('retry').addEventListener('click', () => { if (pending && retryable) void run(send); });
-byId('download').addEventListener('click', () => {
-  if (!receipt) return;
-  const blob = new Blob([JSON.stringify(receipt, null, 2) + '\n'], { type: 'application/json' });
+function downloadJson(data, suffix) {
+  const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
   const url = URL.createObjectURL(blob), link = document.createElement('a');
   link.href = url;
-  link.download = receipt.batch_id + '-reservation.json';
+  link.download = data.batch_id + '-' + suffix + '.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
-});
+}
+byId('download').addEventListener('click', () => { if (receipt) downloadJson(receipt, 'reservation'); });
+byId('download-batch-status').addEventListener('click', () => { if (snapshot) downloadJson(snapshot, 'status'); });
+const refreshStatus = () => { if (receipt) void run(() => loadBatchStatus(receipt)); };
+byId('load-batch-status').addEventListener('click', refreshStatus);
+byId('refresh-batch-status').addEventListener('click', refreshStatus);
 
-const requested = new URLSearchParams(location.search).get('batch');
+const query = new URLSearchParams(location.search), requested = query.get('batch');
 if (pending) {
   selectBatch(pending.batch);
   itemsField.value = pending.items.map(row => row.sku + ',' + row.quantity).join('\n');
@@ -241,5 +303,5 @@ if (pending) {
   render();
 } else if (validBatch(requested)) {
   batch.value = requested;
-  void lookup();
+  void lookup(query.get('view') === 'status');
 }

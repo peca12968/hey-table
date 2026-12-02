@@ -55,8 +55,22 @@
       <p id="receipt-deadline"></p>
       <ul id="receipt-items" aria-label="保留品項"></ul>
       <div class="actions">
+        <button type="button" id="load-batch-status">查閱批次現況</button>
         <button type="button" id="download" class="outline">下載收據 JSON</button>
         <a class="outline" href="/workbench/dispatch">前往交運工作台</a>
+      </div>
+    </section>
+    <section class="panel" id="batch-status" aria-labelledby="batch-status-heading" hidden>
+      <h2 id="batch-status-heading">批次現況</h2>
+      <p id="batch-status-alert" role="alert" hidden></p>
+      <div id="batch-status-snapshot" hidden>
+        <p id="batch-captured" class="meta"></p>
+        <p id="batch-summary" role="status"></p>
+        <ul id="batch-status-items" role="list" aria-label="各品項現況" class="reservation-status-items"></ul>
+      </div>
+      <div class="actions">
+        <button type="button" id="refresh-batch-status" class="outline">重新擷取現況</button>
+        <button type="button" id="download-batch-status" class="outline" hidden>下載現況 JSON</button>
       </div>
     </section>
   </main>

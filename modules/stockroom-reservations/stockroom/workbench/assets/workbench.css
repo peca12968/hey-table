@@ -45,4 +45,7 @@ li { padding: 3px 0; overflow-wrap: anywhere; }
 #status, #error { border-radius: 7px; padding: 10px 12px; margin: 12px 0; }
 #status { background: #e6f2eb; color: #1b4e3d; }
 #error { background: #f9e9e7; color: #7c2425; }
+#batch-status-alert { color: #7c2425; }
+.reservation-status-items { list-style: none; padding: 0; }
+.reservation-status-items li { display: grid; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); }
 [hidden] { display: none !important; }

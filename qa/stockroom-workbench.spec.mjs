@@ -851,3 +851,86 @@ with sqlite3.connect(sys.argv[1]) as db:
     for(const id of [key,"checkout-302"])await request.delete(origin+path+"/"+id);
   }
 });
+
+test("mobile reservation receipt refreshes current stock and preserves the last successful snapshot",async({page,request})=>{
+  const key="receipt-status",batch=origin+"/reservation-batches/"+key;
+  const database=join(directory,"stockroom.sqlite");
+  execFileSync(python,["-c",`import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executemany("INSERT INTO products VALUES (?,?,?)", [("STATUS-KIT", 8, 8), ("STATUS-WRAP", 3, 3)])
+`,database],{windowsHide:true});
+  const created=await request.post(origin+"/reservation-batches",{
+    headers:{"Idempotency-Key":key},data:{items:[{sku:"STATUS-KIT",quantity:4},{sku:"STATUS-WRAP",quantity:2}]},
+  });
+  expect(created.status()).toBe(201);
+  const original=await created.json();
+  const [kit,wrap]=original.items.map(row=>row.id);
+  const reservation=id=>origin+"/reservations/"+encodeURIComponent(id);
+  for(const [index,id] of [kit,wrap].entries()){
+    const renewal=await request.post(reservation(id)+"/renewals",{
+      headers:{"Idempotency-Key":"status-renew-"+index},
+      data:{expected_expires_at_ms:original.expires_at_ms,extend_seconds:120},
+    });
+    expect(renewal.status()).toBe(201);
+  }
+  const receipt=page.getByRole("region",{name:"保留批次收據"});
+  const current=page.getByRole("region",{name:"批次現況"});
+  const snapshot=current.getByRole("status");
+  const refresh=current.getByRole("button",{name:"重新擷取現況"});
+  const kitRow=current.getByRole("listitem").filter({hasText:"STATUS-KIT"});
+  const wrapRow=current.getByRole("listitem").filter({hasText:"STATUS-WRAP"});
+  const receiptUrl=origin+"/workbench/reservation-batch?batch="+key;
+  try{
+    await page.setViewportSize({width:360,height:780});
+    await page.goto(receiptUrl);
+    await expect(receipt).toContainText("初始保留期限（台灣）");
+    await expect(current).toBeHidden();
+    await receipt.getByRole("button",{name:"查閱批次現況"}).click();
+    await expect(page).toHaveURL(receiptUrl+"&view=status");
+    await expect(snapshot).toHaveText("保留 6 件 · 已出貨 0 件 · 已釋回 0 件");
+    await expect(kitRow).toContainText("STATUS-KIT · 保留中");
+    await expect(kitRow).toContainText("SKU 庫存可用 4 件 · 實體 8 件");
+    const shipment=await request.post(reservation(kit)+"/fulfillments",{
+      headers:{"Idempotency-Key":"status-shipment"},data:{quantity:1},
+    });
+    expect(shipment.status()).toBe(201);
+    execFileSync(python,["-c",`import sqlite3, sys, time
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE reservations SET expires_at_ms=? WHERE id=?", (int(time.time()*1000) - 1000, sys.argv[2]))
+`,database,kit],{windowsHide:true});
+    await refresh.click();
+    await expect(snapshot).toHaveText("保留 2 件 · 已出貨 1 件 · 已釋回 3 件");
+    await expect(kitRow).toContainText("STATUS-KIT · 已到期");
+    await expect(kitRow).toContainText("SKU 庫存可用 7 件 · 實體 7 件");
+    await expect(wrapRow).toContainText("STATUS-WRAP · 保留中");
+
+    expect((await request.delete(batch)).status()).toBe(200);
+    const fetched=page.waitForResponse(batch+"/status");
+    await refresh.click();
+    const saved=await (await fetched).json();
+    await expect(snapshot).toContainText("保留 0 件 · 已出貨 1 件 · 已釋回 5 件 · 整批取消於");
+    await expect(wrapRow).toContainText("STATUS-WRAP · 已釋回");
+    const captured=await current.locator("#batch-captured").textContent();
+    await page.route(batch+"/status",route=>route.fulfill({status:503}),{times:1});
+    await refresh.click();
+    await expect(current.getByRole("alert")).toContainText("目前顯示上次取得的現況");
+    await expect(current.locator("#batch-captured")).toHaveText(captured);
+    await expect(snapshot).toContainText("保留 0 件 · 已出貨 1 件 · 已釋回 5 件");
+    for(const [section,button,suffix,data] of [
+      [current,"下載現況 JSON","status",saved],[receipt,"下載收據 JSON","reservation",original],
+    ]){
+      const downloading=page.waitForEvent("download");
+      await section.getByRole("button",{name:button}).click();
+      const file=await downloading;
+      expect(file.suggestedFilename()).toBe(key+"-"+suffix+".json");
+      expect(JSON.parse(await readFile(await file.path(),"utf8"))).toEqual(data);
+    }
+    await page.reload();
+    await expect(snapshot).toContainText("整批取消於");
+    await expect(current.getByRole("alert")).toBeHidden();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  }finally{
+    await page.unrouteAll({behavior:"wait"});
+    await request.delete(batch);
+  }
+});
