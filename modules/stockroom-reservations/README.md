@@ -108,6 +108,14 @@ SQLite 會核對每個 SKU 的原入帳後版次，並嘗試恢復原批次調�
 
 收據中的商品保留編號可直接交給出貨快照，也可分別續期或放回。執行 `python -m pytest -q tests/test_reservation_batches.py` 可重跑補貨後重試、兩台服務爭用最後一批存貨、續期與舊資料庫相容的案例。[作品站示範結果](examples/reservation-batch-demo.json)
 
+### 用瀏覽器建立保留批次
+
+啟動 Stockroom 後，開啟 [多品項庫存保留工作台](http://127.0.0.1:8000/workbench/reservation-batch)。輸入訂單批號，逐行貼上 SKU 和件數，例如 `KIT-01,4`。工作台會從 `POST /reservation-batches/preview` 取得同一時間的各品項可用量、未知 SKU 和缺口。送出時服務仍在同一筆 SQLite 交易重新核對各品項，任何品項不足會整批回滾並重新顯示供應。
+
+若送出後斷線，同一分頁重整後可按「查回原批次」。查到相同品項會載入原收據，查無收據可沿用原批號與品項重送。可另按批號查詢並下載 JSON 收據，保留單號可接續交運。[手機流程測試](../../qa/stockroom-workbench.spec.mjs) · [私人示範](https://peca-github-demo.peca12968.chatgpt.site/?demo=reservations#demos)
+
+執行 `python reservation_intake_demo.py` 可重現另一筆訂單先保留包材時的 409、整批回滾和按原批號取回收據。
+
 ### 重新開啟批次，確認各品項的保留狀態
 
 用 `GET /reservation-batches/order-24/status` 查詢。服務取得 SQLite 寫入鎖後，以 `captured_at_ms` 結算到期，並在同一筆交易讀取各單品及對應 SKU 的實體與可用庫存。各品項依 SKU 排序，包含最新期限與已出貨、尚在保留及已釋回件數。`initial_expires_at_ms` 是首次保留時的共同期限。`cancelled_at_ms` 只有在整批取消成功後才有值。查無批號回傳 404，成功的快照禁止快取。

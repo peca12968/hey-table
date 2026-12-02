@@ -697,6 +697,18 @@ class Store:
                              (batch_id, key, expires_at_ms))
             return self.reservation_batch(conn, batch_id), True
 
+    def reservation_batch_preview(self, items):
+        with self.current_inventory() as (conn, now):
+            stock = {row["sku"]: row["available"] for row in self.products_for(conn, (sku for sku, _ in items))}
+            rows = []
+            for sku, quantity in items:
+                available = stock.get(sku)
+                rows.append({
+                    "sku": sku, "quantity": quantity, "available": available,
+                    "shortfall": None if available is None else max(0, quantity - available),
+                })
+            return {"captured_at_ms": now, "can_reserve": all(row["shortfall"] == 0 for row in rows), "items": rows}
+
     def reservation_batch_receipt(self, batch_id):
         with closing(self.connect()) as conn:
             receipt = self.reservation_batch(conn, batch_id)

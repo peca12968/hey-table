@@ -28,6 +28,9 @@ input, select, textarea {
 input:disabled { opacity: .7; }
 button { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 6px; padding: 8px 15px; min-height: 42px; cursor: pointer; }
 button.outline { background: #fff; color: var(--accent); }
+.actions a.outline { display: inline-flex; align-items: center; min-height: 42px; padding: 8px 15px;
+  border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); text-decoration: none; }
+#draft-form textarea { resize: vertical; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid #725218; outline-offset: 2px; }
 fieldset { border: 1px solid var(--line); padding: 12px; margin: 12px 0; min-width: 0; border-radius: 7px; }

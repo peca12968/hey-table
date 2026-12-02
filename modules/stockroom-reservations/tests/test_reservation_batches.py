@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from batch_status_demo import capture
+from reservation_intake_demo import capture_intake
 from stockroom.api import create_app
 from stockroom.store import Store
 
@@ -29,6 +30,43 @@ def reserve(api, batch_id, items):
 
 def inventory(api):
     return [{"sku": row["sku"], "available": row["available"]} for row in api.get("/inventory").json()]
+
+
+def test_preview_reads_only_requested_skus_after_expiry_and_does_not_create_a_batch(tmp_path):
+    db = tmp_path / "preview.db"
+    now = 100
+    kit = {"sku": "KIT-01", "quantity": 4}
+    wrap = {"sku": "WRAP-01", "quantity": 2}
+    unknown = {"sku": "unknown", "quantity": 1}
+    with TestClient(create_app(db, ttl_seconds=3, clock=lambda: now)) as api:
+        add_wrapping(db, 2)
+
+        def preview(items):
+            return api.post(ENDPOINT + "/preview", json={"items": items})
+
+        assert preview([kit, kit]).status_code == 422
+        assert reserve(api, "existing", [wrap]).status_code == 201
+        blocked = preview([wrap, unknown, kit])
+        assert blocked.headers["Cache-Control"] == "no-store"
+        assert blocked.json() == {"captured_at_ms": 100_000, "can_reserve": False, "items": [
+            {**wrap, "available": 0, "shortfall": 2},
+            {**unknown, "available": None, "shortfall": None},
+            {**kit, "available": 20, "shortfall": 0},
+        ]}
+        now = 103
+        assert preview([wrap, kit]).json() == {"captured_at_ms": 103_000, "can_reserve": True, "items": [
+            {**wrap, "available": 2, "shortfall": 0},
+            {**kit, "available": 20, "shortfall": 0},
+        ]}
+        assert api.get(ENDPOINT + "/preview").status_code == 404
+        assert inventory(api) == [{"sku": "KIT-01", "available": 20}, {"sku": "WRAP-01", "available": 2}]
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("SELECT count(*) FROM reservation_batch_items").fetchone()[0] == 1
+
+
+def test_live_intake_example_keeps_the_preview_conflict_and_recovered_receipt(tmp_path):
+    fixture = json.loads((ROOT / "examples/reservation-batch-demo.json").read_bytes())
+    assert capture_intake(tmp_path / "intake.db", fixture["requested"]) == fixture["intake"]
 
 
 def test_shortage_restock_and_cancellation_match_the_demo(tmp_path):

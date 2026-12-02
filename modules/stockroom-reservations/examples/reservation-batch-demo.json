@@ -20,5 +20,61 @@
     ], "released": [
       {"sku": "KIT-01", "quantity_released": 3}, {"sku": "WRAP-01", "quantity_released": 2}
     ]}
-  ]
+  ],
+  "intake": {
+    "initial": {
+      "captured_at_ms": 100000,
+      "can_reserve": true,
+      "items": [
+        {
+          "quantity": 4,
+          "sku": "KIT-01",
+          "available": 20,
+          "shortfall": 0
+        },
+        {
+          "quantity": 2,
+          "sku": "WRAP-01",
+          "available": 2,
+          "shortfall": 0
+        }
+      ]
+    },
+    "blocked": {
+      "captured_at_ms": 100000,
+      "can_reserve": false,
+      "items": [
+        {
+          "quantity": 4,
+          "sku": "KIT-01",
+          "available": 20,
+          "shortfall": 0
+        },
+        {
+          "quantity": 2,
+          "sku": "WRAP-01",
+          "available": 1,
+          "shortfall": 1
+        }
+      ]
+    },
+    "receipt": {
+      "batch_id": "checkout-301",
+      "expires_at_ms": 1000000,
+      "items": [
+        {
+          "sku": "KIT-01",
+          "quantity": 4
+        },
+        {
+          "sku": "WRAP-01",
+          "quantity": 2
+        }
+      ]
+    },
+    "conflict_status": 409,
+    "missing_status": 404,
+    "create_status": 201,
+    "lookup_status": 200
+  }
 }

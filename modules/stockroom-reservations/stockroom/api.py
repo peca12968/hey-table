@@ -66,6 +66,17 @@ class ReservationBatchReceipt(BaseModel):
     items: list[ReservedItem]
 
 
+class ReservationPreviewItem(Order):
+    available: int | None
+    shortfall: int | None
+
+
+class ReservationBatchPreview(BaseModel):
+    captured_at_ms: int
+    can_reserve: bool
+    items: list[ReservationPreviewItem]
+
+
 class ReplacedBatchItem(ReservedItem):
     source_id: str
 
@@ -763,6 +774,7 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
             "quarantine.mjs": "text/javascript",
             "quarantine-queue.mjs": "text/javascript",
             "replacement.mjs": "text/javascript",
+            "reservation-batch.mjs": "text/javascript",
             "returns.mjs": "text/javascript",
             "return-history.mjs": "text/javascript",
             "stock-count.mjs": "text/javascript",
@@ -779,8 +791,8 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
 
     @app.get("/workbench/{tool_name}", include_in_schema=False)
     def workbench_page(tool_name: str):
-        if tool_name not in ("dispatch", "quarantine", "quarantine-queue", "replacement", "returns", "return-history",
-                             "stock-count", "stock-count-history", "stock-count-reversal"):
+        if tool_name not in ("dispatch", "quarantine", "quarantine-queue", "replacement", "reservation-batch",
+                             "returns", "return-history", "stock-count", "stock-count-history", "stock-count-reversal"):
             raise HTTPException(status_code=404)
         return FileResponse(workbench / (tool_name + ".html"), media_type="text/html", headers={
             "Cache-Control": "no-store",
@@ -1083,6 +1095,11 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
         before = None if before_disposition_id is None else (before_recorded_at_ms, before_disposition_id)
         response.headers["Cache-Control"] = "no-store"
         return store.return_inspection_history(batch_id, box, limit, before)
+
+    @app.post("/reservation-batches/preview", response_model=ReservationBatchPreview)
+    def reservation_batch_preview(batch: ReservationBatch, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return store.reservation_batch_preview([(item.sku, item.quantity) for item in batch.items])
 
     @app.post("/reservation-batches", response_model=ReservationBatchReceipt, status_code=201,
               responses={200: {"model": ReservationBatchReceipt, "description": "Original reservation batch receipt"}})

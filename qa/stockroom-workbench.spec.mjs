@@ -755,3 +755,99 @@ with sqlite3.connect(sys.argv[1]) as db:
     await expect(page.getByRole("region",{name:"盤點收據",exact:true})).toContainText(batch);
   }finally{await page.unrouteAll({behavior:"wait"});}
 });
+
+test("mobile batch intake previews shortages, rolls back a competing hold and recovers a lost receipt",async({page,request})=>{
+  const path="/reservation-batches",key="checkout-301";
+  const rows=[{sku:"SALE-KIT",quantity:4},{sku:"SALE-WRAP",quantity:2}];
+  execFileSync(python,["-c",`import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executemany("INSERT INTO products VALUES (?,?,?)", [("SALE-KIT", 8, 8), ("SALE-WRAP", 3, 3)])
+`,join(directory,"stockroom.sqlite")],{windowsHide:true});
+  const stock=async()=>Object.fromEntries((await (await request.get(origin+"/inventory")).json()).map(row=>[row.sku,row.available]));
+  const form=page.getByRole("group",{name:"保留批次"}),textarea=form.getByLabel("SKU 與件數");
+  const preview=page.getByRole("region",{name:"庫存預覽"}),confirm=preview.getByRole("button",{name:"確認整批保留"});
+  const previewButton=form.getByRole("button",{name:"核對可用庫存"});
+  const recovery=page.getByRole("region",{name:"待確認的保留批次"}),retry=recovery.getByRole("button",{name:"重送原批次"});
+  const receipt=page.getByRole("region",{name:"保留批次收據"});
+  await page.setViewportSize({width:360,height:780});
+  const frontend=await page.goto(origin+"/workbench/reservation-batch");
+  expect(frontend.status()).toBe(200);
+  expect(frontend.headers()["content-security-policy"]).toContain("default-src 'self'");
+  await form.getByLabel("訂單批號").fill(key);
+  await textarea.fill("SALE-WRAP\t2\nUNKNOWN,1\nSALE-KIT,4");
+  await previewButton.click();
+  await expect(preview).toContainText("UNKNOWN · 申請 1 件 · 找不到 SKU");
+  await expect(confirm).toBeDisabled();
+  await textarea.fill("SALE-KIT,4\nSALE-WRAP,2");
+  await expect(preview).toBeHidden();
+  await previewButton.click();
+  await expect(confirm).toBeEnabled();
+  expect((await request.get(origin+path+"/"+key)).status()).toBe(404);
+  expect(await stock()).toMatchObject({"SALE-KIT":8,"SALE-WRAP":3});
+  const competing=await request.post(origin+"/reservations",{headers:{"Idempotency-Key":"competing-cart"},
+    data:{sku:"SALE-WRAP",quantity:2}});
+  expect(competing.status()).toBe(201);
+  await confirm.click();
+  await expect(page.getByRole("alert")).toHaveText("整批未保留。已擷取最新庫存，請重新核對。");
+  await expect(preview).toContainText("SALE-WRAP · 申請 2 件 · 可用 1 件 · 缺 1 件");
+  await expect(confirm).toBeDisabled();
+  expect(await stock()).toMatchObject({"SALE-KIT":8,"SALE-WRAP":1});
+  expect((await request.get(origin+path+"/"+key)).status()).toBe(404);
+  expect((await request.delete(origin+"/reservations/competing-cart")).status()).toBe(200);
+  await previewButton.click();
+  await expect(confirm).toBeEnabled();
+  let lost="commit",submitted=[],lookups=0,saved;
+  await page.route(url=>url.pathname===path||url.pathname.startsWith(path+"/"),async route=>{
+    const req=route.request(),pathname=new URL(req.url()).pathname;
+    if(req.method()==="GET"&&pathname!==path+"/preview"){lookups++;return route.continue();}
+    if(pathname!==path)return route.continue();
+    submitted.push({key:req.headers()["idempotency-key"],items:req.postDataJSON().items});
+    if(lost==="pass")return route.continue();
+    if(lost==="commit"){
+      const committed=await route.fetch();
+      expect(committed.status()).toBe(201);
+      saved=await committed.json();
+    }
+    return route.abort("connectionreset");
+  });
+  try{
+    await confirm.click();
+    await expect(page.getByRole("alert")).toContainText("尚未收到保留結果");
+    await page.reload();
+    await expect(recovery).toContainText(key);
+    await expect(textarea).toBeDisabled();
+    await expect(retry).toBeHidden();
+    expect(submitted).toEqual([{key,items:rows}]);
+    await recovery.getByRole("button",{name:"查回原批次"}).click();
+    await expect(receipt).toContainText("SALE-KIT · 已保留 4 件 · 保留單號 "+saved.items[0].id);
+    await expect(recovery).toBeHidden();
+    expect([submitted.length,lookups]).toEqual([1,1]);
+    const downloading=page.waitForEvent("download");
+    await receipt.getByRole("button",{name:"下載收據 JSON"}).click();
+    const file=await downloading;
+    expect(file.suggestedFilename()).toBe(key+"-reservation.json");
+    expect(JSON.parse(await readFile(await file.path(),"utf8"))).toEqual(saved);
+    await expect(receipt.getByRole("link",{name:"前往交運工作台"})).toHaveAttribute("href","/workbench/dispatch");
+
+    lost="before";
+    await form.getByLabel("訂單批號").fill("checkout-302");
+    await textarea.fill("SALE-KIT,1");
+    await previewButton.click();
+    await confirm.click();
+    await expect(page.getByRole("alert")).toContainText("尚未收到保留結果");
+    await page.reload();
+    await recovery.getByRole("button",{name:"查回原批次"}).click();
+    await expect(retry).toBeVisible();
+    expect((await request.get(origin+path+"/checkout-302")).status()).toBe(404);
+    lost="pass";
+    await retry.click();
+    await expect(receipt).toContainText("訂單批號 checkout-302");
+    expect(submitted.slice(1)).toEqual(Array.from({length:2},()=>({key:"checkout-302",items:[{sku:"SALE-KIT",quantity:1}]})));
+    expect(lookups).toBe(2);
+    await expect(recovery).toBeHidden();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  }finally{
+    await page.unrouteAll({behavior:"wait"});
+    for(const id of [key,"checkout-302"])await request.delete(origin+path+"/"+id);
+  }
+});
