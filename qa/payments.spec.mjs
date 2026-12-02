@@ -46,6 +46,15 @@ test("mobile shift handoff opens cash review and removes the order after collect
   await page.getByRole("button",{name:"重新擷取"}).click();
   await expect(cash.getByRole("link",{name:"開啟日結核對"})).toBeVisible();
   await expect(cash.getByRole("link",{name:"餐單 #"+number})).toHaveCount(0);
+  await page.getByText("比較上一班快照",{exact:true}).click();
+  await page.getByLabel("上一班交班 JSON").setInputFiles({name:"last-shift.json",mimeType:"application/json",buffer:baseline});
+  const difference=page.getByRole("region",{name:"交班差異結果"});
+  await expect(difference).toContainText("1 → 0 筆");
+  await difference.getByText("查看 1 筆餐單差異").click();
+  await expect(difference).toContainText("餐單 #"+number+" · 已離開待辦");
+  await page.getByRole("button",{name:"重新擷取"}).click();
+  await expect(difference).toContainText("餐單 #"+number+" · 已離開待辦");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });
 
 test("mobile shift handoff opens the due payment attempt and preserves the date after rescheduling",async({page,request})=>{
