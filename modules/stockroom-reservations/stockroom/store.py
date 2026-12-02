@@ -944,21 +944,25 @@ class Store:
                 raise Missing("Unknown renewal batch")
             return {"batch_id": batch_id, "items": items}
 
-    def renewal_history(self, key, limit, before):
+    @staticmethod
+    def renewal_history_page(conn, key, limit, before):
         through = 2**63 - 1 if before is None else before - 1
+        rows = [dict(row) for row in conn.execute("""
+            SELECT 'single' AS source, renewal_id AS receipt_id, previous_expires_at_ms, expires_at_ms
+            FROM reservation_renewals WHERE reservation_id=? AND expires_at_ms<=?
+            UNION ALL
+            SELECT 'batch', batch_id, previous_expires_at_ms, expires_at_ms
+            FROM reservation_renewal_batches WHERE reservation_id=? AND expires_at_ms<=?
+            ORDER BY expires_at_ms DESC LIMIT ?
+        """, (key, through, key, through, limit + 1))]
+        page = rows[:limit]
+        return {"renewals": page,
+                "next_before_expires_at_ms": page[-1]["expires_at_ms"] if len(rows) > limit else None}
+
+    def renewal_history(self, key, limit, before):
         with self.current_inventory() as (conn, _):
             reservation = self.progress_row(self.find_reservation(conn, key))
-            rows = [dict(row) for row in conn.execute("""
-                SELECT 'single' AS source, renewal_id AS receipt_id, previous_expires_at_ms, expires_at_ms
-                FROM reservation_renewals WHERE reservation_id=? AND expires_at_ms<=?
-                UNION ALL
-                SELECT 'batch', batch_id, previous_expires_at_ms, expires_at_ms
-                FROM reservation_renewal_batches WHERE reservation_id=? AND expires_at_ms<=?
-                ORDER BY expires_at_ms DESC LIMIT ?
-            """, (key, through, key, through, limit + 1))]
-            page = rows[:limit]
-            return {"reservation": reservation, "renewals": page,
-                    "next_before_expires_at_ms": page[-1]["expires_at_ms"] if len(rows) > limit else None}
+            return {"reservation": reservation} | self.renewal_history_page(conn, key, limit, before)
 
     def release(self, key):
         with self.current_inventory() as (conn, _):
@@ -1048,22 +1052,36 @@ class Store:
                 raise Missing("Unknown release batch")
             return receipt
 
+    @staticmethod
+    def release_history_page(conn, key, limit, after_held):
+        # Releases and shipments only decrease a hold, so each release leaves a distinct quantity.
+        rows = [dict(row) for row in conn.execute("""
+            SELECT CASE WHEN b.batch_id IS NULL THEN 'single' ELSE 'batch' END AS source,
+                   COALESCE(b.batch_id,r.release_id) AS receipt_id,
+                   COALESCE(b.released_at_ms,r.released_at_ms) AS released_at_ms,
+                   r.held_after+r.quantity AS held_before,r.quantity,r.held_after
+            FROM reservation_releases r LEFT JOIN reservation_release_batches b
+              USING (reservation_id, release_id)
+            WHERE r.reservation_id=? AND r.held_after>? ORDER BY r.held_after LIMIT ?
+        """, (key, -1 if after_held is None else after_held, limit + 1))]
+        page = rows[:limit]
+        return {"releases": page, "next_after_held": page[-1]["held_after"] if len(rows) > limit else None}
+
     def release_history(self, key, limit, after_held):
         with self.current_inventory() as (conn, now):
             reservation = self.progress_row(self.find_reservation(conn, key))
-            # Releases and shipments only decrease a hold, so each release leaves a distinct quantity.
-            rows = [dict(row) for row in conn.execute("""
-                SELECT CASE WHEN b.batch_id IS NULL THEN 'single' ELSE 'batch' END AS source,
-                       COALESCE(b.batch_id,r.release_id) AS receipt_id,
-                       COALESCE(b.released_at_ms,r.released_at_ms) AS released_at_ms,
-                       r.held_after+r.quantity AS held_before,r.quantity,r.held_after
-                FROM reservation_releases r LEFT JOIN reservation_release_batches b
-                  USING (reservation_id, release_id)
-                WHERE r.reservation_id=? AND r.held_after>? ORDER BY r.held_after LIMIT ?
-            """, (key, -1 if after_held is None else after_held, limit + 1))]
-            page = rows[:limit]
-            return {"captured_at_ms": now, "reservation": reservation, "releases": page,
-                    "next_after_held": page[-1]["held_after"] if len(rows) > limit else None}
+            return {"captured_at_ms": now, "reservation": reservation} | self.release_history_page(conn, key, limit, after_held)
+
+    def reservation_activity(self, key, limit, before, after_held):
+        with self.current_inventory() as (conn, now):
+            row = self.find_reservation(conn, key)
+            expiry = None
+            if row["timed_out"]:
+                expiry = {"reclaimed": row["quantity"] - row["shipped"] - row["reduced"],
+                          "reclaimed_at_ms": row["reclaimed_at_ms"]}
+            return ({"captured_at_ms": now, "reservation": self.progress_row(row), "expiry": expiry}
+                    | self.renewal_history_page(conn, key, limit, before)
+                    | self.release_history_page(conn, key, limit, after_held))
 
     def progress_row(self, row):
         outstanding = row["quantity"] - row["shipped"]

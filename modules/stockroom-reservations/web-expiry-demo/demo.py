@@ -73,6 +73,11 @@ def _dispatch(request):
         return 200, store.expiry_history(int(query.get("since_ms", 0)),
             optional("through_ms"), sku, (optional("before_expires_at_ms"), query.get("before_id")),
             int(query.get("limit", 50)))
+    prefix = "/reservations/"
+    if path.startswith(prefix) and path.endswith("/activity"):
+        key = path.removeprefix(prefix).removesuffix("/activity")
+        return 200, store.reservation_activity(key, int(query.get("limit", 25)),
+            optional("before_expires_at_ms"), optional("after_held"))
     if path == "/renewal-batches" and request["method"] == "POST":
         change = request["body"]
         items = [(row["reservation_id"], row["expected_expires_at_ms"]) for row in change["items"]]

@@ -50,7 +50,7 @@ class RequestFailure extends Error {
 
 export function startExpiry(transport = fetch) {
   const selected = new Map();
-  let query, report, preview, receipt;
+  let query, report, preview, receipt, activity;
   let pending = readPending();
   let busy = false;
 
@@ -61,13 +61,14 @@ export function startExpiry(transport = fetch) {
   }
 
   function paintControls() {
-    for (const name of ['view', 'sku', 'limit', 'search', 'first', 'next', 'download', 'receipt-key', 'lookup', 'receipt-download']) {
+    for (const name of ['view', 'sku', 'limit', 'search', 'first', 'next', 'download', 'receipt-key', 'lookup', 'receipt-download', 'activity-key', 'activity-limit', 'activity-search', 'activity-first', 'activity-next-renewals', 'activity-next-releases', 'activity-download']) {
       byId(name).disabled = busy;
     }
     byId('horizon').disabled = busy || byId('view').value === 'history';
     byId('since').disabled = busy || byId('view').value !== 'history';
     const canRenew = !busy && !pending;
     for (const input of byId('rows').querySelectorAll('input')) input.disabled = !canRenew;
+    for (const button of byId('rows').querySelectorAll('.activity-open')) button.disabled = busy;
     byId('seconds').disabled = !canRenew;
     byId('preview').disabled = !canRenew || !selected.size;
     byId('apply').disabled = !canRenew || !preview;
@@ -144,6 +145,20 @@ export function startExpiry(transport = fetch) {
       line.append(label);
     }
     if (row.batch_id) line.append(document.createTextNode('原保留批號 ' + row.batch_id));
+    if (validKey.test(row.reservation_id)) {
+      const lookup = document.createElement('button');
+      lookup.type = 'button';
+      lookup.className = 'outline activity-open';
+      lookup.textContent = '查看異動';
+      lookup.setAttribute('aria-label', '查看異動 ' + row.reservation_id);
+      lookup.onclick = async () => {
+        if (busy || !byId('activity-limit').reportValidity()) return;
+        byId('activity-key').value = row.reservation_id;
+        await showActivity(row.reservation_id, byId('activity-limit').value);
+        byId('activity-key').focus();
+      };
+      line.append(lookup);
+    }
     return line;
   }
 
@@ -181,6 +196,47 @@ export function startExpiry(transport = fetch) {
     byId('next').hidden = !data.next;
     byId('results').hidden = false;
     byId('renew').hidden = isHistory || !data.reservations.length;
+  }
+
+  async function loadActivity(key, limit, before = null, after = null) {
+    byId('activity-result').hidden = true;
+    activity = null;
+    message('activity-error');
+    const params = new URLSearchParams({ limit });
+    if (before !== null) params.set('before_expires_at_ms', before);
+    if (after !== null) params.set('after_held', after);
+    let data;
+    try {
+      data = await request('/reservations/' + encodeURIComponent(key) + '/activity?' + params);
+    } catch (error) {
+      message('activity-error', error.status === 404 ? '找不到這張保留單。' : '暫時無法查詢異動。請重試。');
+      return;
+    }
+    const { reservation, expiry } = data;
+    const state = { held: '保留中', expired: '已到期', released: '已釋回', fulfilled: '已出完貨' }[reservation.state];
+    const deadline = reservation.expires_at_ms === null ? '舊版保留無期限' : '期限 ' + format(reservation.expires_at_ms);
+    byId('activity-summary').textContent = reservation.id + ' · ' + reservation.sku + ' · ' + state +
+      ' · 原 ' + reservation.quantity + ' 件 · 已出貨 ' + reservation.shipped + ' 件 · 仍保留 ' + reservation.held + ' 件 · ' + deadline;
+    message('activity-expiry', expiry ? '到期釋回 ' + expiry.reclaimed + ' 件 · ' +
+      (expiry.reclaimed_at_ms === null ? '舊紀錄未保存實際回收時間' : '回收於 ' + format(expiry.reclaimed_at_ms)) : '');
+    byId('activity-captured').textContent = '擷取於 ' + format(data.captured_at_ms) + '（台灣）';
+    const receiptLabel = row => (row.source === 'batch' ? '批次 ' : '單筆 ') + row.receipt_id;
+    const renewals = data.renewals.map(row => item(receiptLabel(row) + ' · ' +
+      format(row.previous_expires_at_ms) + ' → ' + format(row.expires_at_ms)));
+    const releases = data.releases.map(row => item(receiptLabel(row) + ' · 釋回 ' + row.quantity + ' 件 · 保留 ' +
+      row.held_before + ' → ' + row.held_after + ' 件 · ' +
+      (row.released_at_ms === null ? '舊收據未保存時間' : format(row.released_at_ms))));
+    byId('activity-renewals').replaceChildren(...(renewals.length ? renewals : [item('本頁沒有續期紀錄。')]));
+    byId('activity-releases').replaceChildren(...(releases.length ? releases : [item('本頁沒有減量紀錄。')]));
+    byId('activity-next-renewals').hidden = data.next_before_expires_at_ms === null;
+    byId('activity-next-releases').hidden = data.next_after_held === null;
+    byId('activity-first').hidden = before === null && after === null;
+    byId('activity-result').hidden = false;
+    activity = { key, limit, before, after, data };
+  }
+
+  function showActivity(key, limit, before = null, after = null) {
+    return operation('正在查詢保留單異動…', () => loadActivity(key, limit, before, after));
   }
 
   function displayReceipt(value) {
@@ -274,6 +330,22 @@ export function startExpiry(transport = fetch) {
       }
     });
   });
+  byId('activity-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const key = byId('activity-key').value.trim();
+    if (!validKey.test(key)) {
+      byId('activity-result').hidden = true;
+      message('activity-error', '請輸入 1 到 80 位英數字、底線或連字號。');
+      return;
+    }
+    showActivity(key, byId('activity-limit').value);
+  });
+  byId('activity-first').onclick = () => showActivity(activity.key, activity.limit);
+  byId('activity-next-renewals').onclick = () => showActivity(activity.key, activity.limit,
+    activity.data.next_before_expires_at_ms, activity.after);
+  byId('activity-next-releases').onclick = () => showActivity(activity.key, activity.limit,
+    activity.before, activity.data.next_after_held);
+  byId('activity-download').onclick = () => saveJson(activity.data, 'reservation-' + activity.key + '-activity.json');
   byId('receipt-download').onclick = () => saveJson(receipt, 'renewal-' + receipt.batch_id + '.json');
   if (pending) byId('receipt-key').value = pending.key;
   filters();

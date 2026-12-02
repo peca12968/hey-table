@@ -1149,5 +1149,30 @@ with sqlite3.connect(sys.argv[1]) as db:
   await expect(rows).toContainText(expired);
   await expect(rows).toContainText("釋回 3 件 · 原 6 件 · 已出貨 2 件 · 到期前減量 1 件");
   await expect(page.getByRole("heading",{name:"批次續期"})).toBeHidden();
+
+  const activity = page.getByRole("region",{name:"保留單異動"});
+  await page.getByRole("button",{name:"查看異動 " + expired}).click();
+  await expect(activity).toContainText("到期釋回 3 件");
+  await expect(activity.getByRole("list",{name:"減量紀錄"})).toContainText("單筆 release-1 · 釋回 1 件");
+  await expect(activity.getByRole("list",{name:"續期紀錄"})).toContainText("本頁沒有續期紀錄");
+
+  await activity.getByLabel("保留單號").fill(first);
+  await activity.getByLabel("每類筆數").fill("1");
+  await activity.getByRole("button",{name:"查詢異動"}).click();
+  const renewals = activity.getByRole("list",{name:"續期紀錄"});
+  await expect(renewals).toContainText("批次 " + batch);
+  await activity.getByRole("button",{name:"更多續期"}).click();
+  await expect(renewals).toContainText("單筆 another-staff");
+  const download = page.waitForEvent("download");
+  await activity.getByRole("button",{name:"下載異動 JSON"}).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("reservation-" + first + "-activity.json");
+  expect(JSON.parse(await readFile(await file.path(),"utf8")).renewals[0].receipt_id).toBe("another-staff");
+  await activity.getByRole("button",{name:"兩類紀錄回到首頁"}).click();
+  await expect(renewals).toContainText("批次 " + batch);
+  await activity.getByLabel("保留單號").fill("unknown-activity");
+  await activity.getByRole("button",{name:"查詢異動"}).click();
+  await expect(activity.getByRole("alert")).toHaveText("找不到這張保留單。");
+  await expect(renewals).toBeHidden();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });

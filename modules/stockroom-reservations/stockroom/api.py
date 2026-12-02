@@ -723,6 +723,15 @@ class RenewalHistory(BaseModel):
     next_before_expires_at_ms: int | None
 
 
+class ReclaimedActivity(BaseModel):
+    reclaimed: int
+    reclaimed_at_ms: int | None
+
+
+class ReservationActivity(RenewalHistory, ReleaseHistory):
+    expiry: ReclaimedActivity | None
+
+
 class RenewalBatchItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reservation_id: BoxKey
@@ -1208,6 +1217,14 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
                         after_held: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None):
         response.headers["Cache-Control"] = "no-store"
         return store.release_history(key, limit, after_held)
+
+    @app.get("/reservations/{key}/activity", response_model=ReservationActivity)
+    def reservation_activity(key: str, response: Response,
+                             limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                             before_expires_at_ms: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+                             after_held: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None):
+        response.headers["Cache-Control"] = "no-store"
+        return store.reservation_activity(key, limit, before_expires_at_ms, after_held)
 
     @app.get("/reservations/{key}", response_model=Progress)
     def progress(key: str):

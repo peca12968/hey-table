@@ -54,3 +54,8 @@ li { padding: 3px 0; overflow-wrap: anywhere; }
 .expiry-select input { width: 20px; min-height: 20px; margin: 0; }
 #renew-form, #receipt-form { margin-block: 10px; }
 #review { margin-top: 14px; }
+
+.activity-open { justify-self: start; }
+.activity-actions, #activity-result, #activity-error { margin-top: 12px; }
+#activity-error { color: #7c2425; }
+#activity-summary { overflow-wrap: anywhere; }

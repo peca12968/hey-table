@@ -4,6 +4,7 @@ import sqlite3
 from threading import Barrier, Event
 
 from fastapi.testclient import TestClient
+import pytest
 
 from stockroom.api import create_app
 from stockroom.reconcile import reconcile
@@ -197,7 +198,8 @@ def test_release_history_pages_keep_the_original_order_through_upgrade_and_expir
             assert client.get(history, params=params).status_code == 422
 
 
-def test_release_history_waits_for_cross_service_batch_commit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("endpoint", ["releases", "activity"])
+def test_release_history_waits_for_cross_service_batch_commit(tmp_path, monkeypatch, endpoint):
     database = tmp_path / "snapshot.db"
     writing, reading, proceed = Event(), Event(), Event()
     connect, record = Store.connect, Store.record_release
@@ -229,7 +231,7 @@ def test_release_history_waits_for_cross_service_batch_commit(tmp_path, monkeypa
             pending = pool.submit(release, writer, "desk", [item("a", 2, 2), item("z", 2, 1)])
             try:
                 assert writing.wait(5)
-                history = pool.submit(observer.get, "/reservations/a/releases", params={"limit": 1})
+                history = pool.submit(observer.get, f"/reservations/a/{endpoint}", params={"limit": 1})
                 assert reading.wait(5)
                 assert not history.done()
             finally:
@@ -241,3 +243,56 @@ def test_release_history_waits_for_cross_service_batch_commit(tmp_path, monkeypa
         assert snapshot["releases"] == [{"source": "batch", "receipt_id": "desk", "released_at_ms": 100_000,
                                          "held_before": 2, "quantity": 2, "held_after": 0}]
         assert len(observer.get("/release-batches/desk").json()["items"]) == 2
+
+
+def test_activity_pages_both_ledgers_and_separates_expiry_reclaim(tmp_path):
+    database = tmp_path / "activity.db"
+    now = 100
+    path = "/reservations/a/activity"
+    with TestClient(create_app(database, ttl_seconds=5, clock=lambda: now)) as client:
+        hold(client, "a", 8)
+        single = client.post("/reservations/a/renewals", headers={"Idempotency-Key": "front"},
+                             json={"expected_expires_at_ms": 105_000, "extend_seconds": 5})
+        assert single.status_code == 201
+        batch = client.post("/renewal-batches", headers={"Idempotency-Key": "load"},
+                            json={"items": [{"reservation_id": "a", "expected_expires_at_ms": 110_000}],
+                                  "extend_seconds": 5})
+        assert batch.status_code == 201
+        assert shipment(client, "a", 2).status_code == 201
+        assert single_release(client, "a", "early", 1).status_code == 201
+        assert release(client, "desk", [item("a", 5, 2)]).status_code == 201
+
+        with Store(database).transaction() as conn:
+            conn.execute("UPDATE reservation_releases SET released_at_ms=NULL WHERE release_id='early'")
+            conn.execute("INSERT INTO reservations(id,sku,quantity,state) VALUES ('old','KIT-01',1,'held')")
+            conn.execute("UPDATE products SET available=available-1 WHERE sku='KIT-01'")
+
+        before_expiry = client.get(path, params={"limit": 1}).raise_for_status()
+        assert before_expiry.headers["Cache-Control"] == "no-store"
+        head = before_expiry.json()
+        assert head["captured_at_ms"] == 100_000
+        assert head["reservation"]["held"] == 3 and head["expiry"] is None
+        assert [entry["receipt_id"] for entry in head["renewals"]] == ["load"]
+        assert [entry["receipt_id"] for entry in head["releases"]] == ["desk"]
+
+        now = 115
+        past = client.get(path, params={"limit": 1,
+                         "before_expires_at_ms": head["next_before_expires_at_ms"],
+                         "after_held": head["next_after_held"]}).raise_for_status().json()
+        assert past["captured_at_ms"] == 115_000
+        assert past["reservation"]["state"] == "expired" and past["reservation"]["returned"] == 6
+        assert past["expiry"] == {"reclaimed": 3, "reclaimed_at_ms": 115_000}
+        assert past["renewals"] == [
+            {"source": "single", "receipt_id": "front", "previous_expires_at_ms": 105_000, "expires_at_ms": 110_000},
+        ]
+        assert past["releases"] == [
+            {"source": "single", "receipt_id": "early", "released_at_ms": None,
+             "held_before": 6, "quantity": 1, "held_after": 5},
+        ]
+        assert past["next_before_expires_at_ms"] is past["next_after_held"] is None
+        old = client.get("/reservations/old/activity").raise_for_status().json()
+        assert old["reservation"]["expires_at_ms"] is None and old["reservation"]["held"] == 1
+        assert old["expiry"] is None and old["renewals"] == old["releases"] == []
+        assert client.get("/reservations/missing/activity").status_code == 404
+        for params in ({"limit": 0}, {"limit": 101}, {"after_held": -1}, {"before_expires_at_ms": 2**63}):
+            assert client.get(path, params=params).status_code == 422

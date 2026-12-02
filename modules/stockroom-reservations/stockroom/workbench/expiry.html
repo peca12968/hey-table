@@ -55,6 +55,32 @@
         <button id="apply" type="button">確認整批續期</button>
       </div>
     </section>
+    <section class="panel" id="activity" aria-labelledby="activity-title">
+      <h2 id="activity-title">保留單異動</h2>
+      <form id="activity-form">
+        <div class="actions">
+          <label>保留單號<input id="activity-key" type="search" minlength="1" maxlength="80" required autocomplete="off"></label>
+          <label>每類筆數<input id="activity-limit" type="number" min="1" max="100" value="10" required></label>
+          <button id="activity-search">查詢異動</button>
+        </div>
+      </form>
+      <p id="activity-error" role="alert" hidden></p>
+      <div id="activity-result" aria-live="polite" hidden>
+        <p id="activity-summary"></p>
+        <p id="activity-expiry"></p>
+        <p id="activity-captured" class="meta"></p>
+        <h3>續期紀錄</h3>
+        <ul id="activity-renewals" role="list" class="reservation-status-items" aria-label="續期紀錄"></ul>
+        <button id="activity-next-renewals" class="outline" type="button" hidden>更多續期</button>
+        <h3>減量紀錄</h3>
+        <ul id="activity-releases" role="list" class="reservation-status-items" aria-label="減量紀錄"></ul>
+        <button id="activity-next-releases" class="outline" type="button" hidden>更多減量</button>
+        <div class="actions activity-actions">
+          <button id="activity-first" class="outline" type="button" hidden>兩類紀錄回到首頁</button>
+          <button id="activity-download" class="outline" type="button">下載異動 JSON</button>
+        </div>
+      </div>
+    </section>
     <section class="panel" id="receipts" aria-labelledby="receipt-title">
       <h2 id="receipt-title">續期收據</h2>
       <p id="pending-copy" class="meta" hidden></p>

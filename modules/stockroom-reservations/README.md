@@ -166,6 +166,12 @@ SKU 含斜線等路徑字元時，使用 `GET /inventory-allocations?sku=...` �
 
 [私人線上試玩](https://peca-app-demos.peca12968.chatgpt.site/stockroom-expiry/)使用同一個工作台和 Stockroom SQLite 交易程式，資料留在目前分頁。可前進演練時間，或模擬另一位店員先續期。[手機查詢、並行更新與斷線回復測試](../../qa/stockroom-workbench.spec.mjs)
 
+### 用一份快照核對單筆保留異動
+
+在即將到期或已回收的清單點「查看異動」，也可直接輸入保留單號。畫面顯示保留現況、真正的到期回收量、單筆和批次續期收據、減量收據。續期與減量可各自翻頁並下載目前的 JSON。若舊單無期限或舊收據未記錄時間，畫面會標明。
+
+`GET /reservations/{key}/activity?limit=10` 在同一筆 SQLite 交易先回收到期保留，再擷取現況與兩類收據。續期用 `next_before_expires_at_ms` 接續較早的期限。減量用 `next_after_held` 接續較早留下的保留量。每頁重新擷取，因此保留現況可能在翻頁之間更新。到期釋回量另列，可和先前的減量相加核對。[舊資料、續頁及並行測試](tests/test_release_batches.py)
+
 ### 將多張保留單一起續期
 
 從到期清單選擇保留單後，向 `POST /renewal-batches` 傳送 `Idempotency-Key`、共用的 `extend_seconds`（1 至 86,400 秒），以及最多 100 筆 `items`。每筆填入 `reservation_id` 與清單上的 `expires_at_ms` 作為 `expected_expires_at_ms`。
