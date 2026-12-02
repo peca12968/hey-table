@@ -50,3 +50,7 @@ li { padding: 3px 0; overflow-wrap: anywhere; }
 .reservation-status-items { list-style: none; padding: 0; }
 .reservation-status-items li { display: grid; gap: 3px; padding: 10px 0; border-top: 1px solid var(--line); }
 [hidden] { display: none !important; }
+.expiry-select { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; width: fit-content; }
+.expiry-select input { width: 20px; min-height: 20px; margin: 0; }
+#renew-form, #receipt-form { margin-block: 10px; }
+#review { margin-top: 14px; }

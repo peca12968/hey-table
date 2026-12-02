@@ -4,7 +4,7 @@
 
 Stockroom 支援在一筆交易內保留多個 SKU。若其中一項缺貨，該批所有保留一起回滾。補貨後可沿用原批號重試。操作人員可用批號查看各品項的到期時間、已出貨量、剩餘保留及同時點的可用庫存，整批取消後也能查回原收據。[多商品保留、現況與取消](modules/stockroom-reservations/README.md#一次保留多種商品)
 
-出貨可從到期清單先找出仍保留、即將到期的品項。查詢與到期回收使用同一筆 SQLite 交易，支援 SKU 篩選與按截止時間續頁。[到期清單與並行測試](modules/stockroom-reservations/README.md#先列出即將到期的保留)
+出貨可從到期清單先找出仍保留、即將到期的品項。店員可在同一個工作台勾選續期、查回收據和查看已回收件數。[到期交班工作台](modules/stockroom-reservations/README.md#使用到期交班工作台)。查詢與到期回收使用同一筆 SQLite 交易，支援 SKU 篩選與按截止時間續頁。[到期清單與並行測試](modules/stockroom-reservations/README.md#先列出即將到期的保留)
 
 出貨前也可按 SKU 對照實體、可用及保留件數。查詢會先結算到期，從同一筆交易讀取匯總與各保留單，並將舊版無期限的保留分開計入。[SKU 保留來源核對](modules/stockroom-reservations/README.md#依-sku-核對目前保留來源)
 

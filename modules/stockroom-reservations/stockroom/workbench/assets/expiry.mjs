@@ -1,0 +1,285 @@
+const byId = id => document.getElementById(id);
+const formatTime = new Intl.DateTimeFormat('zh-TW', {
+  dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Taipei', hourCycle: 'h23',
+});
+const format = value => formatTime.format(value);
+const validKey = /^[a-zA-Z0-9_-]{1,80}$/;
+const storageKey = 'stockroom-expiry-pending/v1';
+
+function message(id, value = '') {
+  const node = byId(id);
+  node.textContent = value;
+  node.hidden = !value;
+}
+
+function item(text) {
+  const node = document.createElement('li');
+  node.textContent = text;
+  return node;
+}
+
+function saveJson(value, name) {
+  const href = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 500);
+}
+
+function readPending() {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(storageKey));
+    if (!draft || typeof draft.key !== 'string' || !validKey.test(draft.key) || !Number.isInteger(draft.body?.extend_seconds) ||
+        draft.body.extend_seconds < 1 || draft.body.extend_seconds > 86400 ||
+        !Array.isArray(draft.body.items) || draft.body.items.length < 1 || draft.body.items.length > 100 ||
+        !draft.body.items.every(row => validKey.test(row?.reservation_id ?? '') &&
+          Number.isSafeInteger(row?.expected_expires_at_ms) && row.expected_expires_at_ms >= 0)) return null;
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+class RequestFailure extends Error {
+  constructor(status, detail) {
+    super(typeof detail === 'string' ? detail : '');
+    this.status = status;
+  }
+}
+
+export function startExpiry(transport = fetch) {
+  const selected = new Map();
+  let query, report, preview, receipt;
+  let pending = readPending();
+  let busy = false;
+
+  function filters() {
+    const history = byId('view').value === 'history';
+    byId('horizon-field').hidden = byId('horizon').disabled = history;
+    byId('since-field').hidden = byId('since').disabled = !history;
+  }
+
+  function paintControls() {
+    for (const name of ['view', 'sku', 'limit', 'search', 'first', 'next', 'download', 'receipt-key', 'lookup', 'receipt-download']) {
+      byId(name).disabled = busy;
+    }
+    byId('horizon').disabled = busy || byId('view').value === 'history';
+    byId('since').disabled = busy || byId('view').value !== 'history';
+    const canRenew = !busy && !pending;
+    for (const input of byId('rows').querySelectorAll('input')) input.disabled = !canRenew;
+    byId('seconds').disabled = !canRenew;
+    byId('preview').disabled = !canRenew || !selected.size;
+    byId('apply').disabled = !canRenew || !preview;
+    byId('retry').disabled = busy;
+    byId('recover').hidden = !pending;
+    byId('review').hidden = !preview;
+    message('pending-copy', pending ? '未確認送出結果 · ' + pending.key + '。可查原收據或原樣重送。' : '');
+    message('selected-count', selected.size ? '已選 ' + selected.size + ' 筆' : '請勾選本頁的保留單。');
+  }
+
+  function remember(value) {
+    pending = value;
+    try {
+      if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
+      else sessionStorage.removeItem(storageKey);
+    } catch {
+      // The current tab can still recover by batch ID when storage is unavailable.
+    }
+  }
+
+  async function request(path, init) {
+    const response = await transport(path, { cache: 'no-store', signal: AbortSignal.timeout(15000), ...init });
+    const body = await response.json();
+    if (!response.ok) throw new RequestFailure(response.status, body.detail);
+    return body;
+  }
+
+  async function operation(label, action) {
+    if (busy) return;
+    busy = true;
+    paintControls();
+    message('error');
+    message('status', label);
+    try {
+      await action();
+    } catch (error) {
+      const invalidDate = error instanceof RequestFailure && error.message === 'Invalid expiry history interval';
+      message('error', invalidDate ? '起始日不可晚於擷取時間，請調整後查詢。' : '暫時無法完成操作。請重新查詢。');
+    } finally {
+      busy = false;
+      message('status');
+      paintControls();
+    }
+  }
+
+  function entry(row, isHistory) {
+    const line = document.createElement('li');
+    const title = document.createElement('strong');
+    title.textContent = row.reservation_id + ' · ' + row.sku;
+    const deadline = document.createElement('span');
+    deadline.textContent = '期限 ' + format(row.expires_at_ms);
+    const details = document.createElement('span');
+    details.textContent = isHistory
+      ? `釋回 ${row.reclaimed} 件 · 原 ${row.quantity} 件 · 已出貨 ${row.shipped} 件 · 到期前減量 ${row.released_before_expiry} 件`
+      : `仍保留 ${row.held} 件 · 已出貨 ${row.shipped} 件`;
+    line.append(title, deadline, details);
+    if (isHistory) {
+      const recovered = document.createElement('span');
+      recovered.textContent = row.reclaimed_at_ms === null ? '舊紀錄未保存實際回收時間' : '回收於 ' + format(row.reclaimed_at_ms);
+      line.append(recovered);
+    } else if (validKey.test(row.reservation_id)) {
+      const label = document.createElement('label');
+      label.className = 'expiry-select';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.setAttribute('aria-label', '續期 ' + row.reservation_id);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selected.set(row.reservation_id, row);
+        else selected.delete(row.reservation_id);
+        preview = null;
+        paintControls();
+      });
+      label.append(checkbox, '加入續期批次');
+      line.append(label);
+    }
+    if (row.batch_id) line.append(document.createTextNode('原保留批號 ' + row.batch_id));
+    return line;
+  }
+
+  function formQuery() {
+    const mode = byId('view').value;
+    const sku = byId('sku').value.trim();
+    const params = new URLSearchParams({ limit: byId('limit').value });
+    if (sku) params.set('sku', sku);
+    if (mode === 'queue') params.set('within_seconds', String(Number(byId('horizon').value) * 60));
+    else if (byId('since').value) params.set('since_ms', String(Date.parse(byId('since').value + 'T00:00:00+08:00')));
+    return { mode, params };
+  }
+
+  async function loadPage(nextQuery, cursor = null) {
+    byId('results').hidden = byId('renew').hidden = true;
+    selected.clear();
+    preview = null;
+    report = null;
+    paintControls();
+    const isHistory = nextQuery.mode === 'history';
+    const path = isHistory ? '/expired-reservations' : '/expiring-reservations';
+    const params = new URLSearchParams(nextQuery.params);
+    if (cursor) for (const [key, value] of Object.entries(cursor)) params.set(key, String(value));
+    const data = await request(path + '?' + params);
+    if (!Array.isArray(data.reservations) || !Number.isSafeInteger(data.captured_at_ms) || !Number.isSafeInteger(data.through_ms)) {
+      throw new Error('Invalid queue or expiry history');
+    }
+    byId('result-title').textContent = isHistory ? '已回收紀錄' : '即將到期';
+    byId('scope').textContent = (nextQuery.params.get('sku') ?? '全部商品') + ' · 擷取 ' + format(data.captured_at_ms) + ' · 截止 ' + format(data.through_ms) + '（台灣）';
+    byId('summary').textContent = data.reservations.length ? '本頁 ' + data.reservations.length + ' 筆' : '這個範圍目前沒有紀錄。';
+    byId('rows').replaceChildren(...data.reservations.map(row => entry(row, isHistory)));
+    query = nextQuery;
+    report = data;
+    byId('first').hidden = cursor === null;
+    byId('next').hidden = !data.next;
+    byId('results').hidden = false;
+    byId('renew').hidden = isHistory || !data.reservations.length;
+  }
+
+  function displayReceipt(value) {
+    const rows = value.items.map(row => item(row.reservation_id + ' · ' + format(row.previous_expires_at_ms) + ' → ' + format(row.expires_at_ms)));
+    byId('receipt-heading').textContent = '續期批號 ' + value.batch_id;
+    byId('receipt-items').replaceChildren(...rows);
+    byId('receipt-key').value = value.batch_id;
+    byId('receipt').hidden = false;
+    receipt = value;
+  }
+
+  function renewalError(error) {
+    if (!(error instanceof RequestFailure)) return '暫時無法確認續期。請用同一批號查回收據或原樣重送。';
+    const separator = error.message.indexOf(':');
+    const key = separator < 0 ? '' : error.message.slice(0, separator) + '。';
+    if (error.status === 404) return key + '找不到保留單，請重新查詢。';
+    if (error.status === 409) return key + '期限或保留狀態已變，整批未續期。請核對最新清單。';
+    if (error.status === 422) return '續期資料有誤，請重新查詢後預覽。';
+    return '暫時無法確認續期。請用同一批號查回收據或原樣重送。';
+  }
+
+  async function submitPending() {
+    const draft = pending;
+    try {
+      const result = await request('/renewal-batches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': draft.key },
+        body: JSON.stringify(draft.body),
+      });
+      displayReceipt(result);
+      remember(null);
+    } catch (error) {
+      if (error instanceof RequestFailure && [404, 409, 422].includes(error.status)) {
+        remember(null);
+        if (query) {
+          try { await loadPage(query); } catch { /* Refresh remains available. */ }
+        }
+      }
+      message('error', renewalError(error));
+      return;
+    }
+    if (query) {
+      try { await loadPage(query); } catch { message('error', '續期已完成。重新查詢可更新清單。'); }
+    }
+  }
+
+  byId('view').addEventListener('change', filters);
+  byId('query').addEventListener('submit', event => {
+    event.preventDefault();
+    operation('正在擷取保留單…', () => loadPage(formQuery()));
+  });
+  byId('first').onclick = () => operation('正在回到第一頁…', () => loadPage(query));
+  byId('next').onclick = () => operation('正在擷取下一頁…', () => loadPage(query, report.next));
+  byId('download').onclick = () => saveJson(report, query.mode === 'history' ? 'expiry-history.json' : 'expiry-queue.json');
+  byId('seconds').addEventListener('input', () => {
+    preview = null;
+    paintControls();
+  });
+  byId('renew-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const extend_seconds = Number(byId('seconds').value);
+    const items = [...selected.values()].map(row => ({
+      reservation_id: row.reservation_id, expected_expires_at_ms: row.expires_at_ms,
+    }));
+    if (!items.length || pending || busy) return;
+    preview = { extend_seconds, items };
+    byId('preview-items').replaceChildren(...items.map(row => item(row.reservation_id + ' · ' +
+      format(row.expected_expires_at_ms) + ' → ' + format(row.expected_expires_at_ms + extend_seconds * 1000))));
+    paintControls();
+  });
+  byId('apply').onclick = () => {
+    if (!preview || pending || busy) return;
+    const draft = { key: 'renew-' + crypto.randomUUID(), body: preview };
+    preview = null;
+    remember(draft);
+    byId('receipt-key').value = draft.key;
+    operation('正在確認續期…', submitPending);
+  };
+  byId('retry').onclick = () => operation('正在原樣重送…', submitPending);
+  byId('receipt-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const key = byId('receipt-key').value.trim();
+    operation('正在查回收據…', async () => {
+      byId('receipt').hidden = true;
+      try {
+        const result = await request('/renewal-batches/' + encodeURIComponent(key));
+        displayReceipt(result);
+        if (pending?.key === key) remember(null);
+      } catch (error) {
+        message('error', error.status === 404 ? '這個批號目前沒有收據。' : '暫時無法查回收據。');
+      }
+    });
+  });
+  byId('receipt-download').onclick = () => saveJson(receipt, 'renewal-' + receipt.batch_id + '.json');
+  if (pending) byId('receipt-key').value = pending.key;
+  filters();
+  const reload = () => operation('正在擷取保留單…', () => loadPage(formQuery()));
+  reload();
+  return { reload };
+}
+
+if (document.documentElement.dataset.mode !== 'demo') startExpiry();

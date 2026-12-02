@@ -1063,3 +1063,91 @@ with sqlite3.connect(sys.argv[1]) as db:
     await request.delete(origin+"/reservation-batches/"+key);
   }
 });
+
+test("mobile expiry workbench keeps the cutoff, rejects an older batch and recovers a lost receipt", async ({page, request}) => {
+  const sku = "EXPIRY-QA";
+  const first = "expiry-a", second = "expiry-b", expired = "expiry-closed";
+  execFileSync(python, ["-c", `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO products VALUES ('EXPIRY-QA', 30, 30)")
+`, join(directory, "stockroom.sqlite")], {windowsHide:true});
+  const post = (path, key, data) => request.post(origin + path, {headers:{"Idempotency-Key":key},data});
+  const hold = async (key, quantity) => {
+    const response = await post("/reservations",key,{sku,quantity});
+    expect(response.status()).toBe(201);
+    return (await response.json()).expires_at_ms;
+  };
+  const extend = async (key, previous, seconds, id) => {
+    const response = await post("/reservations/" + key + "/renewals", id,
+      {expected_expires_at_ms:previous,extend_seconds:seconds});
+    expect(response.status()).toBe(201);
+    return (await response.json()).expires_at_ms;
+  };
+  const a = await extend(first,await hold(first,5),120,"keep-expiry-a");
+  const b = await extend(second,await hold(second,4),180,"keep-expiry-b");
+  await hold(expired,6);
+  expect((await post("/reservations/" + expired + "/fulfillments","box-1",{quantity:2})).status()).toBe(201);
+  expect((await post("/reservations/" + expired + "/releases","release-1",{quantity:1})).status()).toBe(201);
+  execFileSync(python, ["-c", `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE reservations SET expires_at_ms=0 WHERE id='expiry-closed'")
+`, join(directory, "stockroom.sqlite")], {windowsHide:true});
+
+  await page.setViewportSize({width:360,height:780});
+  expect((await page.goto(origin + "/workbench/expiry")).status()).toBe(200);
+  const search = page.getByRole("button",{name:"查詢",exact:true});
+  const rows = page.getByRole("list",{name:"本頁保留單"});
+  await page.getByLabel("SKU",{exact:true}).fill(sku);
+  await page.getByLabel("每頁筆數").fill("1");
+  const response = page.waitForResponse(result => result.url().includes("sku=EXPIRY-QA") && result.ok());
+  await search.click();
+  const original = await (await response).json();
+  await expect(rows).toContainText(first);
+  const continuation = page.waitForResponse(result => result.url().includes("after_id=expiry-a"));
+  await page.getByRole("button",{name:"下一頁"}).click();
+  expect((await (await continuation).json()).through_ms).toBe(original.through_ms);
+  await expect(rows).toContainText(second);
+  await expect(rows).not.toContainText(first);
+  await page.getByLabel("每頁筆數").fill("25");
+  await search.click();
+
+  const choose = async () => {
+    await page.getByRole("checkbox",{name:"續期 " + first}).check();
+    await page.getByRole("checkbox",{name:"續期 " + second}).check();
+    await page.getByLabel("延長秒數").fill("60");
+    await page.getByRole("button",{name:"預覽續期"}).click();
+    await expect(page.locator("#preview-items li")).toHaveCount(2);
+  };
+  await choose();
+  await extend(first,a,240,"another-staff");
+  await page.getByRole("button",{name:"確認整批續期"}).click();
+  await expect(page.getByRole("alert")).toContainText("整批未續期");
+  expect((await (await request.get(origin + "/reservations/" + second)).json()).expires_at_ms).toBe(b);
+  await choose();
+
+  let batch;
+  await page.route(origin + "/renewal-batches", async route => {
+    batch = route.request().headers()["idempotency-key"];
+    expect((await route.fetch()).status()).toBe(201);
+    await route.abort();
+  }, {times:1});
+  await page.getByRole("button",{name:"確認整批續期"}).click();
+  await expect(page.getByRole("alert")).toContainText("暫時無法確認續期");
+  expect(batch).toMatch(/^renew-/);
+  await page.reload();
+  await expect(page.getByLabel("續期批號")).toHaveValue(batch);
+  await page.getByRole("button",{name:"查回收據"}).click();
+  await expect(page.locator("#receipt-heading")).toHaveText("續期批號 " + batch);
+  await expect(page.locator("#receipt-items li")).toHaveCount(2);
+  const stored = await (await request.get(origin + "/renewal-batches/" + batch)).json();
+  expect(stored.items.find(i=>i.reservation_id===second).expires_at_ms).toBe(b+60000);
+  await expect(page.getByRole("button",{name:"原樣重送"})).toBeHidden();
+
+  await page.getByLabel("查詢範圍").selectOption("history");
+  await page.getByLabel("SKU",{exact:true}).fill(sku);
+  await search.click();
+  await expect(rows).toContainText(expired);
+  await expect(rows).toContainText("釋回 3 件 · 原 6 件 · 已出貨 2 件 · 到期前減量 1 件");
+  await expect(page.getByRole("heading",{name:"批次續期"})).toBeHidden();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+});

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>保留到期交班｜Stockroom</title>
+  <link rel="stylesheet" href="/workbench/assets/workbench.css">
+  <script type="module" src="/workbench/assets/expiry.mjs"></script>
+</head>
+<body>
+  <header><div class="shell"><span>Stockroom</span><h1>保留到期交班</h1></div></header>
+  <main class="shell">
+    <section class="panel" aria-labelledby="query-title">
+      <h2 id="query-title">查詢條件</h2>
+      <p class="meta" id="related"><a href="/workbench/sku-allocations">查 SKU 保留來源</a></p>
+      <form id="query">
+        <div class="actions">
+          <label>查詢範圍<select id="view">
+            <option value="queue">即將到期</option>
+            <option value="history">已回收紀錄</option>
+          </select></label>
+          <label>SKU<input id="sku" type="search" maxlength="80" autocomplete="off" placeholder="全部商品"></label>
+          <label id="horizon-field">未來分鐘<input id="horizon" type="number" min="1" max="1440" required value="15"></label>
+          <label id="since-field" hidden>起始日（台灣）<input id="since" type="date"></label>
+          <label>每頁筆數<input id="limit" type="number" min="1" max="100" required value="25"></label>
+          <button id="search">查詢</button>
+        </div>
+      </form>
+    </section>
+    <p id="status" role="status">載入中…</p>
+    <p id="error" role="alert" hidden></p>
+    <section class="panel" id="results" aria-labelledby="result-title" hidden>
+      <h2 id="result-title">即將到期</h2>
+      <p id="scope" class="meta"></p>
+      <p id="summary"></p>
+      <ul id="rows" role="list" class="reservation-status-items" aria-label="本頁保留單"></ul>
+      <div class="actions">
+        <button id="first" class="outline" type="button" hidden>回到第一頁</button>
+        <button id="next" class="outline" type="button" hidden>下一頁</button>
+        <button id="download" class="outline" type="button">下載本頁 JSON</button>
+      </div>
+    </section>
+    <section class="panel" id="renew" aria-labelledby="renew-title" hidden>
+      <h2 id="renew-title">批次續期</h2>
+      <p id="selected-count">請勾選本頁的保留單。</p>
+      <form id="renew-form">
+        <div class="actions">
+          <label>延長秒數<input id="seconds" type="number" min="1" max="86400" required value="900"></label>
+          <button id="preview" disabled>預覽續期</button>
+        </div>
+      </form>
+      <div id="review" hidden>
+        <h3>確認新期限</h3>
+        <ul id="preview-items"></ul>
+        <button id="apply" type="button">確認整批續期</button>
+      </div>
+    </section>
+    <section class="panel" id="receipts" aria-labelledby="receipt-title">
+      <h2 id="receipt-title">續期收據</h2>
+      <p id="pending-copy" class="meta" hidden></p>
+      <div class="actions" id="recover" hidden>
+        <button type="button" id="retry" class="outline">原樣重送</button>
+      </div>
+      <form id="receipt-form">
+        <div class="actions">
+          <label>續期批號<input id="receipt-key" type="search" required pattern="[A-Za-z0-9_\-]{1,80}" autocomplete="off"></label>
+          <button id="lookup" class="outline">查回收據</button>
+        </div>
+      </form>
+      <div id="receipt" hidden>
+        <h3 id="receipt-heading"></h3>
+        <ul id="receipt-items"></ul>
+        <button id="receipt-download" type="button" class="outline">下載收據 JSON</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

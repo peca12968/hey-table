@@ -160,6 +160,12 @@ SKU 含斜線等路徑字元時，使用 `GET /inventory-allocations?sku=...` �
 
 首張回應會固定查詢的上限 `through_ms`。依 `next` 並保留原 `sku` 與 `since_ms`，可按到期時間及保留編號由新到舊翻頁。首查之後才釋回的保留會出現在新查詢。每次到期回收在同一筆交易更新庫存與回收時間，重查會沿用原時間。[跨服務回收與續頁測試](tests/test_expiry_queue.py) · [舊資料升級測試](tests/test_api.py)
 
+### 使用到期交班工作台
+
+開啟 [保留到期交班](http://127.0.0.1:8000/workbench/expiry)。可以按 SKU 查看即將到期的保留，翻頁時沿用首份清單的截止時間。勾選本頁保留單後，先核對續期前後的時間，再整批送出。若別人先改了其中一單，全部退回並重新擷取清單。若送出後斷線，重新整理仍可用原批號查回收據或原樣重送。切到「已回收紀錄」可查看釋回量、到期前減量和實際回收時間，並下載當頁 JSON。
+
+[私人線上試玩](https://peca-app-demos.peca12968.chatgpt.site/stockroom-expiry/)使用同一個工作台和 Stockroom SQLite 交易程式，資料留在目前分頁。可前進演練時間，或模擬另一位店員先續期。[手機查詢、並行更新與斷線回復測試](../../qa/stockroom-workbench.spec.mjs)
+
 ### 將多張保留單一起續期
 
 從到期清單選擇保留單後，向 `POST /renewal-batches` 傳送 `Idempotency-Key`、共用的 `extend_seconds`（1 至 86,400 秒），以及最多 100 筆 `items`。每筆填入 `reservation_id` 與清單上的 `expires_at_ms` 作為 `expected_expires_at_ms`。
