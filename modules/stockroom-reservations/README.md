@@ -164,7 +164,7 @@ SKU 含斜線等路徑字元時，使用 `GET /inventory-allocations?sku=...` �
 
 在到期交班工作台切到「依實際回收日」，可用台灣日期與 SKU 篩選。結束日計入整天。明細依實際回收時間和單號倒序，摘要按 SKU 列出整個範圍的筆數與釋回量。即使保留期限落在前一天，延後實際回收的量仍計入回收當日。舊單缺實際時間時，另顯示期限在該範圍的筆數和釋回量，供值班者查閱原回收紀錄。
 
-`GET /reclaimed-reservations` 先在同一筆 SQLite 交易結算到期，接著讀取 `by_sku`、`undated` 與本頁明細。用毫秒指定含起點的 `since_ms` 和不含終點的 `until_ms`。續頁沿用兩者、SKU 及回應的 `next`，固定首查的 `through_ms`。回到第一頁可重新擷取新回收。下載 JSON 會帶同一份摘要與游標。[跨日、相同回收時間及並行測試](tests/test_expiry_queue.py)
+`GET /reclaimed-reservations` 先在同一筆 SQLite 交易結算到期，接著讀取 `by_sku`、`undated` 與本頁明細。用毫秒指定含起點的 `since_ms` 和不含終點的 `until_ms`。續頁沿用兩者、SKU 及回應的 `next`，固定首查的 `through_ms`。回到第一頁可重新擷取新回收。下載 JSON 會帶同一份摘要與游標。用「下載範圍明細 CSV」可把同一個 SKU、日期與截止時間內的明細一次下載，包含保留批號、台灣時間和各階段的數量。CSV 以 UTF-8 BOM 儲存，便於試算表辨識中文。缺少回收時間的舊單仍在畫面提示。匯出超過 10,000 筆時，請縮短日期範圍或指定 SKU。使用 `GET /reclaimed-reservations.csv` 可用相同的日期、SKU 及 `through_ms` 取得上述檔案。[跨日、相同回收時間、匯出及並行測試](tests/test_expiry_queue.py)
 
 ### 使用到期交班工作台
 

@@ -76,6 +76,9 @@ def _dispatch(request):
         return 200, store.reclaim_ledger(int(query.get("since_ms", 0)), optional("until_ms"),
             optional("through_ms"), sku, (optional("before_reclaimed_at_ms"), query.get("before_id")),
             int(query.get("limit", 50)))
+    if path == "/reclaimed-reservations.csv":
+        return 200, store.reclaim_csv(int(query.get("since_ms", 0)), optional("until_ms"),
+            optional("through_ms"), sku)
     if path == "/expired-reservations":
         return 200, store.expiry_history(int(query.get("since_ms", 0)),
             optional("through_ms"), sku, (optional("before_expires_at_ms"), query.get("before_id")),

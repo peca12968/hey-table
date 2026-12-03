@@ -1,4 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
+import csv
+from io import StringIO
 from threading import Barrier, Event
 
 from fastapi.testclient import TestClient
@@ -227,6 +229,46 @@ def test_reclaim_ledger_uses_actual_day_and_keeps_sku_totals_across_pages(tmp_pa
         fresh = api.get(path, params=params | {"limit": 10}).raise_for_status().json()
         assert fresh["reservations"][0]["reservation_id"] == "next-sweep"
         assert fresh["by_sku"][0]["reclaimed"] == 7
+        csv_path = path + ".csv"
+        export = api.get(csv_path, params=params | {"through_ms": report["through_ms"]}).raise_for_status()
+        assert export.headers["content-type"] == "text/csv; charset=utf-8"
+        assert export.headers["cache-control"] == "no-store"
+        assert export.headers["content-disposition"] == 'attachment; filename="reclaim-ledger.csv"'
+        parsed = list(csv.DictReader(StringIO(export.content.decode("utf-8-sig"))))
+        assert [row["保留單號"] for row in parsed] == [row["reservation_id"] for row in rows]
+        assert {row["保留單號"]: int(row["到期釋回量"]) for row in parsed} == {"a": 2, "z": 2, wrap: 3}
+        assert all(row["保留期限（台灣）"] == "2026-12-01 23:59:59.000+08:00" for row in parsed)
+        assert all(row["實際回收時間（台灣）"] == "2026-12-02 00:00:01.000+08:00" for row in parsed)
+        assert next(row["原保留批號"] for row in parsed if row["保留單號"] == wrap) == "wrap"
+        sku_only = api.get(csv_path, params=params | {"sku": "WRAP-01"}).raise_for_status()
+        assert [row["保留單號"] for row in csv.DictReader(StringIO(sku_only.content.decode("utf-8-sig")))] == [wrap]
+        empty = api.get(csv_path, params=params | {"sku": "unknown"}).raise_for_status()
+        assert list(csv.DictReader(StringIO(empty.content.decode("utf-8-sig")))) == []
+        assert api.get(csv_path, params=params | {"until_ms": params["since_ms"]}).status_code == 422
         assert api.get(path, params=params | {"until_ms": params["since_ms"]}).status_code == 422
         assert api.get(path, params=params | {"before_id": "a"}).status_code == 422
         assert api.get(path, params=params | {"until_ms": (midnight + 1) * 1000}).json()["reservations"] == []
+
+
+def test_reclaim_csv_quotes_sku_and_rejects_oversized_reports(tmp_path, monkeypatch):
+    now = 1_796_140_800
+    database = tmp_path / "reclaim-csv.db"
+    sku = '=1+1,"新"'
+    path = "/reclaimed-reservations.csv"
+    with TestClient(create_app(database, ttl_seconds=10, clock=lambda: now)) as api:
+        with Store(database).transaction() as conn:
+            conn.execute("INSERT INTO products VALUES (?,2,2)", (sku,))
+        for key in ("first", "second"):
+            api.post("/reservations", headers={"Idempotency-Key": key},
+                     json={"sku": sku, "quantity": 1}).raise_for_status()
+        now += 10
+        monkeypatch.setattr("stockroom.store.RECLAIM_EXPORT_LIMIT", 2)
+        response = api.get(path).raise_for_status()
+        assert response.content.startswith(b"\xef\xbb\xbf")
+        rows = list(csv.DictReader(StringIO(response.content.decode("utf-8-sig"))))
+        assert [row["SKU"] for row in rows] == ["'" + sku, "'" + sku]
+        monkeypatch.setattr("stockroom.store.RECLAIM_EXPORT_LIMIT", 1)
+        rejected = api.get(path)
+        assert rejected.status_code == 422
+        assert rejected.json() == {"detail": "Reclaim CSV exceeds the row limit"}
+        assert "content-disposition" not in rejected.headers

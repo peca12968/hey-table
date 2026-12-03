@@ -19,7 +19,11 @@ function item(text) {
 }
 
 function saveJson(value, name) {
-  const href = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }));
+  saveFile(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }), name);
+}
+
+function saveFile(file, name) {
+  const href = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = href;
   link.download = name;
@@ -63,7 +67,7 @@ export function startExpiry(transport = fetch) {
   }
 
   function paintControls() {
-    for (const name of ['view', 'sku', 'limit', 'search', 'first', 'next', 'download', 'receipt-key', 'lookup', 'receipt-download', 'activity-key', 'activity-limit', 'activity-search', 'activity-first', 'activity-next-renewals', 'activity-next-releases', 'activity-download']) {
+    for (const name of ['view', 'sku', 'limit', 'search', 'first', 'next', 'download', 'download-reclaims', 'receipt-key', 'lookup', 'receipt-download', 'activity-key', 'activity-limit', 'activity-search', 'activity-first', 'activity-next-renewals', 'activity-next-releases', 'activity-download']) {
       byId(name).disabled = busy;
     }
     const mode = byId('view').value;
@@ -93,11 +97,14 @@ export function startExpiry(transport = fetch) {
     }
   }
 
-  async function request(path, init) {
+  async function requestResponse(path, init) {
     const response = await transport(path, { cache: 'no-store', signal: AbortSignal.timeout(15000), ...init });
-    const body = await response.json();
-    if (!response.ok) throw new RequestFailure(response.status, body.detail);
-    return body;
+    if (!response.ok) throw new RequestFailure(response.status, (await response.json()).detail);
+    return response;
+  }
+
+  async function request(path, init) {
+    return (await requestResponse(path, init)).json();
   }
 
   async function operation(label, action) {
@@ -202,7 +209,7 @@ export function startExpiry(transport = fetch) {
     byId('result-title').textContent = titles[mode];
     byId('scope').textContent = (nextQuery.params.get('sku') ?? '全部商品') + ' · 擷取 ' + format(data.captured_at_ms) + ' · 截止 ' + format(data.through_ms) + '（台灣）';
     byId('summary').textContent = data.reservations.length ? '本頁 ' + data.reservations.length + ' 筆' : '這個範圍目前沒有紀錄。';
-    byId('reclaim-totals').hidden = mode !== 'reclaimed';
+    byId('reclaim-totals').hidden = byId('download-reclaims').hidden = mode !== 'reclaimed';
     if (mode === 'reclaimed') showReclaimTotals(data);
     byId('rows').replaceChildren(...data.reservations.map(row => entry(row, isHistory)));
     query = nextQuery;
@@ -317,6 +324,19 @@ export function startExpiry(transport = fetch) {
     const files = { queue: 'expiry-queue.json', history: 'expiry-history.json', reclaimed: 'reclaim-ledger.json' };
     saveJson(report, files[query.mode]);
   };
+  byId('download-reclaims').onclick = () => operation('正在匯出此範圍所有已記錄時間的回收…', async () => {
+    const params = new URLSearchParams(query.params);
+    params.delete('limit');
+    params.set('through_ms', String(report.through_ms));
+    try {
+      const response = await requestResponse('/reclaimed-reservations.csv?' + params);
+      if (!response.headers.get('Content-Type')?.startsWith('text/csv')) throw new Error('Expected CSV');
+      saveFile(await response.blob(), 'reclaim-ledger.csv');
+    } catch (error) {
+      if (error.message !== 'Reclaim CSV exceeds the row limit') throw error;
+      message('error', '此範圍超過 10,000 筆。請縮短日期範圍或指定 SKU 後再匯出。');
+    }
+  });
   byId('seconds').addEventListener('input', () => {
     preview = null;
     paintControls();

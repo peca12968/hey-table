@@ -1,5 +1,8 @@
 """Transactional stock reservations. One short-lived connection per operation."""
 from contextlib import closing, contextmanager
+import csv
+from datetime import datetime, timedelta, timezone
+from io import StringIO
 from hashlib import sha256
 from itertools import groupby
 import json
@@ -11,6 +14,16 @@ from uuid import uuid4
 
 DOCK_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 DOCK_SKU = re.compile(r"[A-Z0-9][A-Z0-9-]{0,31}")
+
+
+RECLAIM_EXPORT_LIMIT = 10_000
+TAIPEI_TIME = timezone(timedelta(hours=8))
+
+
+def spreadsheet_text(value):
+    if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
 
 
 class Conflict(Exception):
@@ -598,6 +611,28 @@ class Store:
                           "before_id": tail["reservation_id"]}
             return {"captured_at_ms": now, "since_ms": since, "until_ms": until, "through_ms": through,
                     "by_sku": by_sku, "undated": dict(historical), "reservations": items, "next": cursor}
+
+    def reclaim_csv(self, since, until, through, sku):
+        report = self.reclaim_ledger(since, until, through, sku, (None, None), RECLAIM_EXPORT_LIMIT)
+        if report["next"]:
+            raise ValueError("Reclaim CSV exceeds the row limit")
+        output = StringIO(newline="")
+        output.write("\ufeff")
+        writer = csv.writer(output, lineterminator="\r\n")
+        writer.writerow(("保留單號", "SKU", "原保留批號", "保留期限（台灣）", "實際回收時間（台灣）",
+                         "原保留量", "已出貨量", "到期前減量", "到期釋回量"))
+
+        def timestamp(ms):
+            seconds, milliseconds = divmod(ms, 1000)
+            return datetime.fromtimestamp(seconds, TAIPEI_TIME).replace(
+                microsecond=milliseconds * 1000).isoformat(sep=" ", timespec="milliseconds")
+
+        for row in report["reservations"]:
+            writer.writerow((spreadsheet_text(row["reservation_id"]), spreadsheet_text(row["sku"]),
+                             spreadsheet_text(row["batch_id"] or ""), timestamp(row["expires_at_ms"]),
+                             timestamp(row["reclaimed_at_ms"]), row["quantity"], row["shipped"],
+                             row["released_before_expiry"], row["reclaimed"]))
+        return output.getvalue()
 
     def apply_receipts(self, records):
         applied = replayed = units = 0

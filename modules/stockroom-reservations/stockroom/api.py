@@ -1000,6 +1000,24 @@ def create_app(path: Path, *, ttl_seconds=900, clock=time.time):
         response.headers["Cache-Control"] = "no-store"
         return report
 
+    @app.get("/reclaimed-reservations.csv", response_class=Response, responses={
+        200: {"content": {"text/csv": {"schema": {"type": "string"}}}},
+        422: {"description": "Invalid date range or more than 10,000 rows"},
+    })
+    def reclaim_csv(
+        sku: Annotated[str | None, Query(min_length=1, max_length=80)] = None,
+        since_ms: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+        until_ms: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+        through_ms: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+    ):
+        try:
+            report = store.reclaim_csv(since_ms, until_ms, through_ms, sku)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return Response(report, media_type="text/csv", headers={
+            "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="reclaim-ledger.csv"',
+        })
+
     @app.get("/expired-reservations", response_model=ExpiryHistory)
     def expiry_history(
         response: Response,

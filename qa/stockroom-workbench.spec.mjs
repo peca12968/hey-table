@@ -1192,5 +1192,13 @@ with sqlite3.connect(sys.argv[1]) as db:
   expect(savedLedger.by_sku).toEqual([{sku,reservations:1,reclaimed:3}]);
   expect(savedLedger.reservations[0].reservation_id).toBe(expired);
   expect(savedLedger.until_ms - savedLedger.since_ms).toBe(86400000);
+  const csvDownload = page.waitForEvent("download");
+  await page.getByRole("button",{name:"下載範圍明細 CSV"}).click();
+  const csvFile = await csvDownload;
+  expect(csvFile.suggestedFilename()).toBe("reclaim-ledger.csv");
+  const [csvHeader, line] = (await readFile(await csvFile.path(),"utf8")).trimEnd().split("\r\n");
+  expect(csvHeader).toContain("實際回收時間（台灣）");
+  expect(line.split(",").slice(0,2)).toEqual([expired, sku]);
+  expect(line).toMatch(/,6,2,1,3$/);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
 });

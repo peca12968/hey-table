@@ -45,6 +45,9 @@ async function run() {
     }));
     const { status, body } = JSON.parse(python.runPython('run_request(demo_request)'));
     persist();
+    if (status === 200 && url.pathname === '/reclaimed-reservations.csv') {
+      return new Response(body, { status, headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+    }
     return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   }
 
